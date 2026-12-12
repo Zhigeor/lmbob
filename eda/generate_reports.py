@@ -538,7 +538,7 @@ def main() -> None:
         d, modeling.fit, clean_ship, cleaning.compute_pair_stats, cats, cutoff="2026-10-31"
     )
     plan = planning.build(d, stats, model)
-    s3_val = planning.evaluate_s3_on_val(d, stats, model, top_k_per_rep=15)
+    s3_val = planning.evaluate_s3_on_val(d)["by_k"]["15"]   # честная симуляция по OOF (eda/s3_sim.py)
     sup_df = planning.supervisor_summary(d, plan)
     sup_df.to_csv(REPORTS / "supervisor_summary.csv", index=False)
 

@@ -52,11 +52,16 @@ def _partition_1d_l1(z: np.ndarray, k: int, seed: int = SEED) -> np.ndarray:
 
 
 def assign_categories(d: Data, model, k: int = N_CATEGORIES) -> pd.DataFrame:
-    """Assign up to k non-KA categories + KA for every (outlet_id, sku_id) pair."""
+    """Assign up to k non-KA categories + KA for every (outlet_id, sku_id) pair (z = log1p(model.predict))."""
     pairs = all_pairs(d)
     preds = np.clip(np.asarray(model.predict(pairs), dtype=float), 0.0, None)
-    z_all = np.log1p(preds)
+    return assign_categories_z(d, np.log1p(preds), k=k)
 
+
+def assign_categories_z(d: Data, z_all: np.ndarray, k: int = N_CATEGORIES) -> pd.DataFrame:
+    """Категории по готовому потенциалу z (порядок пар — all_pairs(d)): KA + <= k уровней на SKU."""
+    pairs = all_pairs(d)
+    z_all = np.asarray(z_all, dtype=float)
     is_ka_map = d.outlets.set_index("outlet_id")["is_key_account"].eq(1)
     is_ka = pairs["outlet_id"].map(is_ka_map).to_numpy(dtype=bool)
 
@@ -74,9 +79,31 @@ def assign_categories(d: Data, model, k: int = N_CATEGORIES) -> pd.DataFrame:
     return out
 
 
-def build(d: Data, model) -> pd.DataFrame:
+# Чем мерить потенциал стоящих пар при разбиении: "model" (прогноз модели для всех пар) или колонка истории
+# из cleaning.pair_stats ("q_janfeb" / "q"). Выбор — по честному прокси S2: eda/s2_proxy.py -> reports/s2_proxy.json.
+# Отрицательный результат: история для стоящих пар не лучше (прокси 0.4891 против 0.4888 у модели) — оставлена модель.
+STOCKED_Z = "model"
+
+
+def potential_z(d: Data, model, stats: pd.DataFrame | None = None, stocked: str = STOCKED_Z) -> np.ndarray:
+    """log1p потенциала для всех пар (порядок all_pairs): белые пятна — модель, стоящие — модель или история."""
+    pairs = all_pairs(d)
+    z = np.log1p(np.clip(np.asarray(model.predict(pairs), dtype=float), 0.0, None))
+    if stocked == "model":
+        return z
+    if stats is None:
+        from . import cleaning
+        stats = cleaning.pair_stats(d)
+    hist = stats.set_index(["outlet_id", "sku_id"])[stocked].clip(lower=0.0)
+    h = hist.reindex(pd.MultiIndex.from_frame(pairs)).to_numpy(dtype=float)
+    have = np.isfinite(h)
+    z[have] = np.log1p(h[have])
+    return z
+
+
+def build(d: Data, model, stats: pd.DataFrame | None = None) -> pd.DataFrame:
     """КОНТРАКТ для solve.py: build(d, model) -> DataFrame[outlet_id, sku_id, category]."""
-    return assign_categories(d, model, k=N_CATEGORIES)
+    return assign_categories_z(d, potential_z(d, model, stats), k=N_CATEGORIES)
 
 
 def build_business_tree_categories(

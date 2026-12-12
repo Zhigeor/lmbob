@@ -1,0 +1,43 @@
+{
+ "note": "Честный прокси S2: как разбивать стоящие пары — по модели (старое) или по истории продаж (новое).",
+ "rows": [
+  {
+   "variant": "model_all (было)",
+   "proxy_pot_q_janfeb": {
+    "log_mae": 0.4888,
+    "x_error": 1.63
+   },
+   "proxy_pot_q": {
+    "log_mae": 0.4904,
+    "x_error": 1.633
+   },
+   "max_values_per_sku": 7
+  },
+  {
+   "variant": "history_q_janfeb",
+   "proxy_pot_q_janfeb": {
+    "log_mae": 0.4891,
+    "x_error": 1.631
+   },
+   "proxy_pot_q": {
+    "log_mae": 0.4918,
+    "x_error": 1.635
+   },
+   "max_values_per_sku": 7
+  },
+  {
+   "variant": "history_q",
+   "proxy_pot_q_janfeb": {
+    "log_mae": 0.4923,
+    "x_error": 1.636
+   },
+   "proxy_pot_q": {
+    "log_mae": 0.489,
+    "x_error": 1.631
+   },
+   "max_values_per_sku": 7
+  }
+ ],
+ "decision": "оставлено model_all: разбиение стоящих пар по истории не улучшает прокси S2 (0.4891 vs 0.4888 при потенциале = q_janfeb; 0.4918 vs 0.4904 при q) — отрицательный результат",
+ "caveat": "pred_all — прогноз модели текущего кода worktree (до коллаборативных признаков), z val-пар — OOF новой модели 0.4797"
+}
