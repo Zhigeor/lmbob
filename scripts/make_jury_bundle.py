@@ -71,6 +71,18 @@ def main() -> None:
     a = ap.parse_args()
     out = Path(a.out).resolve()
     if out.exists():
+        # Если файл из старой копии открыт (например, презентация в PowerPoint), Windows не даст
+        # его удалить. Проверяем это до удаления, чтобы не оставить папку наполовину пустой.
+        busy = []
+        for f in out.rglob("*"):
+            if f.is_file():
+                try:
+                    with open(f, "ab"):
+                        pass
+                except PermissionError:
+                    busy.append(str(f))
+        if busy:
+            raise SystemExit("Закройте файлы и запустите снова:\n" + "\n".join(busy))
         shutil.rmtree(out)
     out.mkdir(parents=True)
     export(a.ref, out)
