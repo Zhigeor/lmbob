@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -71,7 +73,9 @@ def _item_cf(x: np.ndarray) -> np.ndarray:
     """Остаток точки по похожим товарам: Σ sim·resid / Σ|sim| по ICF_TOP соседям, стоящим в точке."""
     obs = ~np.isnan(x)
     mu = np.nanmean(x)
-    bo = np.nanmean(x - mu, axis=1)
+    with warnings.catch_warnings():   # у точек без единого стоящего товара строка вся NaN -> 0 ниже
+        warnings.simplefilter("ignore", RuntimeWarning)
+        bo = np.nanmean(x - mu, axis=1)
     bo = np.where(np.isnan(bo), 0.0, bo)
     bs = np.nanmean(x - mu - bo[:, None], axis=0)
     res = x - mu - bo[:, None] - bs[None, :]       # NaN где не стоит

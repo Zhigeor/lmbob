@@ -7,6 +7,7 @@ build_features(ctx, pairs) -> DataFrame (та же длина и порядок,
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -88,7 +89,8 @@ def _knn(d: Data, stats: pd.DataFrame, outlet: pd.DataFrame) -> pd.DataFrame:
     nq = q[idx]                                        # (outlets, K, skus)
     has = nq > 0
     pen = has.mean(axis=1)
-    with np.errstate(invalid="ignore"):
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():   # у соседей нет товара -> NaN, это ожидаемо
+        warnings.simplefilter("ignore", RuntimeWarning)
         med = np.where(has.any(axis=1), np.nanmedian(np.where(has, nq, np.nan), axis=1), np.nan)
     res = pd.DataFrame({
         "outlet_id": np.repeat(mat.index.to_numpy(), q.shape[1]),
