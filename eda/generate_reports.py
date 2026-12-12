@@ -338,6 +338,12 @@ def chart_04_categories_k_curve_oof(d, model, oof: pd.DataFrame) -> list[dict]:
         rk.update({"method": "catboost_1d_l1_oof", "k": k})
         rows.append(rk)
 
+    plot_k_curve(rows)
+    return rows
+
+
+def plot_k_curve(rows: list[dict]) -> None:
+    """Рисует 04_categories_k_curve.png по готовым строкам кривой (можно без переобучения модели)."""
     kdf = pd.DataFrame(rows)
     sub = kdf[kdf["method"] == "catboost_1d_l1_oof"].sort_values("k")
     base = kdf[kdf["method"] == "baseline_type"].iloc[0]
@@ -367,11 +373,10 @@ def chart_04_categories_k_curve_oof(d, model, oof: pd.DataFrame) -> list[dict]:
         ymin, ymax = ax.get_ylim()
         ax.set_ylim(ymin - 0.01, ymax + 0.025)
 
-    fig.suptitle("Категории на базе CatBoost (K = 3..6): даже 4 категории бьют 6 типов бейзлайна", fontsize=12.5, fontweight="bold", color=NAVY, y=0.98)
+    fig.suptitle("Категории на базе CatBoost (K = 3..6): уже 3 категории бьют 6 типов бейзлайна", fontsize=12.5, fontweight="bold", color=NAVY, y=0.98)
     plt.tight_layout(rect=[0, 0, 1, 0.93])
     fig.savefig(REPORTS / "04_categories_k_curve.png", dpi=220)
     plt.close(fig)
-    return rows
 
 
 def chart_05_do_not_sell_backtest(d) -> dict:
