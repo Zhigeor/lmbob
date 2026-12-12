@@ -1,0 +1,7 @@
+numpy>=2.0
+pandas>=2.2
+scipy>=1.14
+scikit-learn>=1.5
+catboost>=1.2
+matplotlib>=3.9
+python-pptx>=1.0

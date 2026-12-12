@@ -1,0 +1,14 @@
+"""Global paths and constants for the XCELERATE metrix case solution."""
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Single place where data path is configured (can be overridden via CLI --data)
+DATA = REPO_ROOT / "xcelerate-metrix-case" / "xcelerate-metrix-case" / "data"
+OUT = REPO_ROOT / "submission"
+EDA_OUT = REPO_ROOT / "eda" / "artifacts"
+
+HIST_START = "2025-12-01"
+HIST_END = "2026-11-29"
+MAX_NEW_PER_REP = 15
+SEED = 42
