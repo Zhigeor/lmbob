@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 from sklearn.isotonic import IsotonicRegression
 
-from . import cleaning
+from . import cleaning, modeling
 from .config import HIST_END, MAX_NEW_PER_REP
 from .data import Data, all_pairs
 
@@ -71,12 +71,13 @@ def _p_fail_from_quantiles(q_out, min_pack: np.ndarray) -> np.ndarray | None:
 
 def estimate_fail_prob(
     d: Data,
+    stats: pd.DataFrame,
     model,
     pairs: pd.DataFrame,
     preds: np.ndarray,
     min_pack: np.ndarray,
 ) -> np.ndarray:
-    """Estimate P(2 * y < min_pack) using predict_quantiles if present, else Isotonic calibration on val_pairs."""
+    """Estimate P(2 * y < min_pack) using predict_quantiles if present, else honest OOF Isotonic calibration."""
     if hasattr(model, "predict_quantiles") and callable(getattr(model, "predict_quantiles")):
         try:
             q_out = model.predict_quantiles(pairs)
@@ -86,13 +87,19 @@ def estimate_fail_prob(
         except Exception:
             pass
 
-    # Fallback: monotone calibration on val_pairs via log-margin = log1p(2*pred) - log1p(min_pack)
+    # Fallback: monotone calibration on val_pairs via log-margin = log1p(2*pred) - log1p(min_pack).
+    # IMPORTANT: avoid in-sample optimism when CatBoost was fitted on val_pairs!
     vp = d.val_pairs[["outlet_id", "sku_id", "units_per_month"]].merge(
         d.skus[["sku_id", "min_pack"]], on="sku_id", how="left"
     )
     oof_pred = getattr(model, "oof_val_pred", None)
     if oof_pred is not None and len(oof_pred) == len(vp):
         val_pred = np.clip(np.asarray(oof_pred, dtype=float), 0.0, None)
+    elif hasattr(model, "cb") and hasattr(modeling, "cross_validate") and hasattr(modeling, "CB_PARAMS"):
+        # Fast honest 5-fold GroupKFold OOF (~4s) so P(fail) reflects true out-of-sample error
+        fast_params = dict(modeling.CB_PARAMS, iterations=500, learning_rate=0.05)
+        oof_df = modeling.cross_validate(d, stats, params=fast_params)
+        val_pred = np.clip(oof_df["pred_cb"].to_numpy(dtype=float), 0.0, None)
     else:
         val_pred = np.clip(np.asarray(model.predict(vp[["outlet_id", "sku_id"]]), dtype=float), 0.0, None)
 
@@ -177,7 +184,7 @@ def build(d: Data, stats: pd.DataFrame, model) -> pd.DataFrame:
     white["units"] = white_pred
     white = white.merge(o, on="outlet_id", how="left").merge(sk, on="sku_id", how="left")
     white["p_fail"] = estimate_fail_prob(
-        d, model, white[["outlet_id", "sku_id"]], white_pred, white["min_pack"].to_numpy(dtype=float)
+        d, stats, model, white[["outlet_id", "sku_id"]], white_pred, white["min_pack"].to_numpy(dtype=float)
     )
     white["ev_2m"] = (
         2.0 * white["units"] * white["price_kzt"]
@@ -274,16 +281,20 @@ def backtest_do_not_sell(d: Data, cutoff: str = "2026-09-29") -> dict:
     }
 
 
-def evaluate_s3_on_val(d: Data, model, top_k_per_rep: int = 10) -> dict:
-    """Simulate S3 net profit in tenge on val_pairs: naive (2*pred>=pack) vs EV ranking."""
+def evaluate_s3_on_val(d: Data, stats: pd.DataFrame, model, top_k_per_rep: int = 10) -> dict:
+    """Simulate S3 net profit in tenge on val_pairs using honest OOF predictions when CatBoost is used."""
     vp = (
         d.val_pairs.merge(d.skus[["sku_id", "price_kzt", "min_pack"]], on="sku_id")
         .merge(d.outlets[["outlet_id", "rep_id"]], on="outlet_id")
         .copy()
     )
-    vp["pred"] = np.clip(np.asarray(model.predict(vp[["outlet_id", "sku_id"]]), dtype=float), 0.0, None)
+    if hasattr(model, "cb") and hasattr(modeling, "cross_validate"):
+        oof_df = modeling.cross_validate(d, stats)
+        vp["pred"] = np.clip(oof_df["pred_cb"].to_numpy(dtype=float), 0.0, None)
+    else:
+        vp["pred"] = np.clip(np.asarray(model.predict(vp[["outlet_id", "sku_id"]]), dtype=float), 0.0, None)
     vp["p_fail"] = estimate_fail_prob(
-        d, model, vp[["outlet_id", "sku_id"]], vp["pred"].to_numpy(), vp["min_pack"].to_numpy(dtype=float)
+        d, stats, model, vp[["outlet_id", "sku_id"]], vp["pred"].to_numpy(), vp["min_pack"].to_numpy(dtype=float)
     )
     vp["ev_2m"] = 2.0 * vp["pred"] * vp["price_kzt"] - vp["p_fail"] * vp["min_pack"] * vp["price_kzt"]
     vp["naive_val"] = vp["pred"] * vp["price_kzt"]
