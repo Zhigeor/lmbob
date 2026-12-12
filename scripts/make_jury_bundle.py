@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EXCLUDE_PREFIXES = (
     ".planning/", "submissions_history/", "PLAN.md", "PROGRESS.md",
     "ИТОГИ_ДЛЯ_СПИЧА.txt", "ТЕОРИЯ_И_СПИЧ.txt",
+    "presentation/qa_prep.md", "presentation/xcelerate_metrix_new.pptx",
 )
 
 # Порядок в ALL_CODE.md = порядок выполнения пайплайна
@@ -43,7 +44,8 @@ def export(ref: str, out: Path) -> None:
     tar_bytes = subprocess.run(["git", "archive", "--format=tar", ref], cwd=ROOT,
                                check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tf:
-        members = [m for m in tf.getmembers() if not m.name.startswith(EXCLUDE_PREFIXES)]
+        members = [m for m in tf.getmembers()
+                   if not (m.name + "/").startswith(EXCLUDE_PREFIXES) and not m.name.startswith(EXCLUDE_PREFIXES)]
         tf.extractall(out, members=members, filter="data")
 
 
