@@ -18,6 +18,7 @@ from .data import Data
 
 CAT_COLS = ["sku_id", "group", "type", "locality", "district"]
 USE_STAGE1 = True   # признак s1_log: модель на истории (src/stage1.py)
+USE_COLLAB = True   # mf_pred / mf_inter / icf_resid: разложение матрицы и похожесть товаров (src/collab.py)
 K_NEIGHBORS = 20
 
 
@@ -29,6 +30,7 @@ class Context:
     priors: dict                  # имя -> (ключевые колонки, DataFrame с медианой и проникновением)
     knn: pd.DataFrame             # index = (outlet_id, sku_id): соседская статистика
     s1: pd.Series | None = None   # Stage 1: log-прогноз модели на истории для всех пар
+    collab: pd.DataFrame | None = None  # коллаборативные признаки для всех пар
 
 
 def _outlet_table(d: Data, stats: pd.DataFrame) -> pd.DataFrame:
@@ -145,7 +147,11 @@ def build_context(d: Data, stats: pd.DataFrame) -> Context:
     if USE_STAGE1:
         from .stage1 import fit_predict_all
         s1 = fit_predict_all(stats, outlet, sku)
-    return Context(outlet, sku, priors, _knn(d, stats, outlet), s1)
+    collab = None
+    if USE_COLLAB:
+        from .collab import fit_collab
+        collab = fit_collab(stats, outlet.index, pd.Index(d.skus["sku_id"]))
+    return Context(outlet, sku, priors, _knn(d, stats, outlet), s1, collab)
 
 
 def build_features(ctx: Context, pairs: pd.DataFrame) -> pd.DataFrame:
@@ -185,6 +191,8 @@ def build_features(ctx: Context, pairs: pd.DataFrame) -> pd.DataFrame:
     if ctx.s1 is not None:
         f = f.join(ctx.s1, on=["outlet_id", "sku_id"])
         f["s1_minus_prior"] = f["s1_log"] - np.log1p(f["pr_type_median"].fillna(f["pr_sku_median"]).fillna(0))
+    if ctx.collab is not None:
+        f = f.join(ctx.collab, on=["outlet_id", "sku_id"])
 
     # логарифмы для удобства и простого правила
     for c in ["tot_q", "tot_kzt", "own_group_q", "pr_type_median", "pr_district_median",

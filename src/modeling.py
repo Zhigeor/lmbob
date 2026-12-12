@@ -83,7 +83,8 @@ class KAAdjust:
         return self
 
     def apply(self, f: pd.DataFrame, log_cb: np.ndarray) -> np.ndarray:
-        m = (f["is_key_account"] == 1).to_numpy()
+        # сеть без своей истории (tot_q = 0) масштабировать не по чему -> остаётся прогноз CatBoost
+        m = ((f["is_key_account"] == 1) & (f["tot_q"].fillna(0) > 0)).to_numpy()
         out = log_cb.copy()
         scaled = _rule_prior(f[m]) + np.log1p(f.loc[m, "tot_q"].to_numpy(float)) - self.ref + self.shift
         out[m] = KA_W_CB * log_cb[m] + (1 - KA_W_CB) * scaled
