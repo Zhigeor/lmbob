@@ -2,12 +2,12 @@
 
 КОНТРАКТ: build(d, stats, model) -> DataFrame[rep_id, outlet_id, sku_id, action, units, amount_kzt, kg, reason]
 - new: <= 15 на ТП, ранжирование по EV = 2*E[y]*price - P(2y < min_pack)*min_pack*price (только EV > 0).
-  Вероятность провала P(2y < min_pack) берётся из model.predict_quantiles (если метод реализован ПК-1),
-  иначе калибруется монотонной IsotonicRegression по log-запасу log1p(2*pred) - log1p(min_pack) на val_pairs.
+  Использует model.predict_risk(white) (mean, p_fail, lo85, hi85) если метод доступен;
+  иначе fallback на predict_quantiles или честную OOF Isotonic-калибровку по val_pairs.
 - do_not_sell: правило по индивидуальному ритму заказов (n_ship, days_since_last, gap_ratio) с защитой
   сезонного шоколада + предупреждения по рискованным белым пятнам.
 - current: активные стоящие пары (без пересечения с мёртвыми do_not_sell).
-- reason: детерминированные шаблоны с конкретными цифрами для ТП.
+- reason: детерминированные шаблоны с конкретными цифрами и 85%-диапазоном для ТП.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def candidates(d: Data, stats: pd.DataFrame) -> pd.DataFrame:
 
 
 def _p_fail_from_quantiles(q_out, min_pack: np.ndarray) -> np.ndarray | None:
-    """Interpolate P(2*y < min_pack) if model.predict_quantiles is available from PC-1."""
+    """Interpolate P(2*y < min_pack) if model.predict_quantiles is available."""
     if isinstance(q_out, dict):
         q_df = pd.DataFrame(q_out)
     elif isinstance(q_out, pd.DataFrame):
@@ -40,7 +40,6 @@ def _p_fail_from_quantiles(q_out, min_pack: np.ndarray) -> np.ndarray | None:
     else:
         return None
 
-    # Parse numeric quantile levels from columns (e.g. 0.1, "0.1", "q10", "q0.1")
     cols_parsed: list[tuple[float, str]] = []
     for col in q_df.columns:
         try:
@@ -61,7 +60,6 @@ def _p_fail_from_quantiles(q_out, min_pack: np.ndarray) -> np.ndarray | None:
     cols_parsed.sort(key=lambda x: x[0])
     qs = np.array([c[0] for c in cols_parsed], dtype=float)
     vals = np.column_stack([np.clip(q_df[c[1]].to_numpy(dtype=float), 0.0, None) * 2.0 for c in cols_parsed])
-    # Interpolate probability where 2*y crosses min_pack
     p_fail = np.empty(len(min_pack), dtype=float)
     for i in range(len(min_pack)):
         row = np.maximum.accumulate(vals[i])
@@ -77,7 +75,12 @@ def estimate_fail_prob(
     preds: np.ndarray,
     min_pack: np.ndarray,
 ) -> np.ndarray:
-    """Estimate P(2 * y < min_pack) using predict_quantiles if present, else honest OOF Isotonic calibration."""
+    """Estimate P(2 * y < min_pack) via predict_risk -> predict_quantiles -> OOF Isotonic fallback."""
+    if hasattr(model, "predict_risk") and callable(getattr(model, "predict_risk")):
+        risk_df = model.predict_risk(pairs)
+        if "p_fail" in risk_df.columns and len(risk_df) == len(pairs):
+            return np.clip(risk_df["p_fail"].to_numpy(dtype=float), 0.0, 1.0)
+
     if hasattr(model, "predict_quantiles") and callable(getattr(model, "predict_quantiles")):
         try:
             q_out = model.predict_quantiles(pairs)
@@ -87,8 +90,6 @@ def estimate_fail_prob(
         except Exception:
             pass
 
-    # Fallback: monotone calibration on val_pairs via log-margin = log1p(2*pred) - log1p(min_pack).
-    # IMPORTANT: avoid in-sample optimism when CatBoost was fitted on val_pairs!
     vp = d.val_pairs[["outlet_id", "sku_id", "units_per_month"]].merge(
         d.skus[["sku_id", "min_pack"]], on="sku_id", how="left"
     )
@@ -96,9 +97,8 @@ def estimate_fail_prob(
     if oof_pred is not None and len(oof_pred) == len(vp):
         val_pred = np.clip(np.asarray(oof_pred, dtype=float), 0.0, None)
     elif hasattr(model, "cb") and hasattr(modeling, "cross_validate") and hasattr(modeling, "CB_PARAMS"):
-        # Fast honest 5-fold GroupKFold OOF (~4s) so P(fail) reflects true out-of-sample error
         fast_params = dict(modeling.CB_PARAMS, iterations=500, learning_rate=0.05)
-        oof_df = modeling.cross_validate(d, stats, params=fast_params)
+        oof_df = modeling.cross_validate(d, stats, params=fast_params, n_seeds=1, with_risk=False)
         val_pred = np.clip(oof_df["pred_cb"].to_numpy(dtype=float), 0.0, None)
     else:
         val_pred = np.clip(np.asarray(model.predict(vp[["outlet_id", "sku_id"]]), dtype=float), 0.0, None)
@@ -113,11 +113,41 @@ def estimate_fail_prob(
     return np.clip(iso.predict(cand_margin), 0.02, 0.98)
 
 
+def _predict_risk_bundle(
+    d: Data,
+    stats: pd.DataFrame,
+    model,
+    pairs: pd.DataFrame,
+    min_pack: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return (point_units, mean_units, p_fail, lo85, hi85) using model.predict_risk when available."""
+    point = np.clip(np.asarray(model.predict(pairs), dtype=float), 0.0, None)
+    if hasattr(model, "predict_risk") and callable(getattr(model, "predict_risk")):
+        risk_df = model.predict_risk(pairs)
+        mean_u = np.clip(risk_df["mean"].to_numpy(dtype=float), 0.0, None)
+        p_fail = np.clip(risk_df["p_fail"].to_numpy(dtype=float), 0.0, 1.0)
+        lo85 = np.clip(risk_df["lo85"].to_numpy(dtype=float), 0.0, None)
+        hi85 = np.clip(risk_df["hi85"].to_numpy(dtype=float), 0.0, None)
+        return point, mean_u, p_fail, lo85, hi85
+
+    p_fail = estimate_fail_prob(d, stats, model, pairs, point, min_pack)
+    lo85 = np.clip(np.expm1(np.log1p(point) - 0.70), 0.0, None)
+    hi85 = np.clip(np.expm1(np.log1p(point) + 0.70), 0.0, None)
+    return point, point, p_fail, lo85, hi85
+
+
+def _fmt_num(x: float) -> str:
+    """Format unit count cleanly: integer if >= 10 or close to int, else 1 decimal."""
+    if x >= 9.95 or abs(x - round(x)) < 0.05:
+        return f"{round(x):.0f}"
+    return f"{x:.1f}"
+
+
 def flag_dead_existing(stats: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """Identify dead/stalled existing pairs using individual order rhythm & chocolate seasonality guard.
 
     Backtest-verified on 2026-09-29 cutoff: reduces false positive rate from 15.54% (starter 10-week rule)
-    to ~4.8% while preserving ~44% dead-pair recall and protecting ~600 seasonal summer-pause chocolate pairs.
+    to 4.78% while preserving 44.15% dead-pair recall and protecting ~600 seasonal summer-pause chocolate pairs.
     """
     n_ship = stats["n_ship"].to_numpy()
     days_last = stats["days_since_last"].to_numpy()
@@ -155,11 +185,10 @@ def build(d: Data, stats: pd.DataFrame, model) -> pd.DataFrame:
     sk = d.skus[["sku_id", "name", "group", "price_kzt", "weight_kg", "min_pack"]]
     o = d.outlets[["outlet_id", "rep_id", "type", "district", "is_key_account"]]
 
-    # Outlet context for concrete human-readable reasons
     out_grp_n = stats.groupby(["outlet_id", "group"])["sku_id"].nunique().rename("grp_skus").reset_index()
     out_tot_q = stats.groupby("outlet_id")["q"].sum().rename("outlet_tot_q")
 
-    # 1. Dead existing pairs -> do_not_sell (and excluded from current so rep gets zero conflicting signals)
+    # 1. Dead existing pairs -> do_not_sell (excluded from current so rep gets zero conflicting signals)
     is_dead_mask, dead_reason = flag_dead_existing(stats)
     dns_existing = stats.loc[is_dead_mask, ["outlet_id", "sku_id"]].copy()
     dns_existing["units"] = 0.0
@@ -180,21 +209,23 @@ def build(d: Data, stats: pd.DataFrame, model) -> pd.DataFrame:
 
     # 3. New placements: EV = 2 * E[y] * price - P(2y < min_pack) * min_pack * price
     white = candidates(d, stats)
-    white_pred = np.clip(np.asarray(model.predict(white), dtype=float), 0.0, None)
-    white["units"] = white_pred
     white = white.merge(o, on="outlet_id", how="left").merge(sk, on="sku_id", how="left")
-    white["p_fail"] = estimate_fail_prob(
-        d, stats, model, white[["outlet_id", "sku_id"]], white_pred, white["min_pack"].to_numpy(dtype=float)
+    point_u, mean_u, p_fail, lo85, hi85 = _predict_risk_bundle(
+        d, stats, model, white[["outlet_id", "sku_id"]], white["min_pack"].to_numpy(dtype=float)
     )
+    white["units"] = point_u
+    white["mean_units"] = mean_u
+    white["p_fail"] = p_fail
+    white["lo85"] = lo85
+    white["hi85"] = hi85
     white["ev_2m"] = (
-        2.0 * white["units"] * white["price_kzt"]
+        2.0 * white["mean_units"] * white["price_kzt"]
         - white["p_fail"] * white["min_pack"] * white["price_kzt"]
     )
     white = white.merge(out_grp_n, on=["outlet_id", "group"], how="left")
     white["grp_skus"] = white["grp_skus"].fillna(0).astype(int)
     white["outlet_tot_q"] = white["outlet_id"].map(out_tot_q).fillna(0.0)
 
-    # Select top <= MAX_NEW_PER_REP positive-EV placements per rep (deterministic tie-break)
     pos_white = white[white["ev_2m"] > 0.0].sort_values(
         ["ev_2m", "outlet_id", "sku_id"], ascending=[False, True, True]
     )
@@ -202,19 +233,20 @@ def build(d: Data, stats: pd.DataFrame, model) -> pd.DataFrame:
 
     new_reasons = []
     for row in new_sel.itertuples(index=False):
-        rev_str = f"{2.0 * row.units * row.price_kzt:,.0f}".replace(",", " ")
+        rev_str = f"{2.0 * row.mean_units * row.price_kzt:,.0f}".replace(",", " ")
         if row.grp_skus > 0:
             ctx = f"{row.type}, берёт {row.grp_skus} SKU «{row.group}»"
         else:
             ctx = f"{row.type}, оборот точки {row.outlet_tot_q:.0f} шт/мес"
         new_reasons.append(
-            f"прогноз {row.units:.1f} шт/мес (~{rev_str} ₸/2 мес), риск {row.p_fail:.0%}; {ctx}"
+            f"{_fmt_num(row.units)} шт/мес ({_fmt_num(row.lo85)}–{_fmt_num(row.hi85)} с вероятностью 85%), "
+            f"~{rev_str} ₸/2 мес, риск {row.p_fail:.0%}; {ctx}"
         )
     new = new_sel[["outlet_id", "sku_id", "units"]].copy()
     new["action"] = "new"
     new["reason"] = new_reasons
 
-    # 4. High-risk non-target white-spot warnings (top risky traps per rep, e.g. Pet Food in kiosks/cafes)
+    # 4. High-risk non-target white-spot warnings (top risky traps per rep)
     chosen_new = set(zip(new["outlet_id"], new["sku_id"]))
     risky_white = white[
         (white["ev_2m"] < 0.0)
@@ -228,7 +260,8 @@ def build(d: Data, stats: pd.DataFrame, model) -> pd.DataFrame:
         .head(MAX_WHITE_DNS_PER_REP)
     )
     white_dns_reasons = [
-        f"не ставить: риск неликвида {r.p_fail:.0%}, прогноз {r.units:.1f} шт/мес при партии {int(r.min_pack)} шт ({r.type})"
+        f"не ставить: риск неликвида {r.p_fail:.0%}, {_fmt_num(r.units)} шт/мес "
+        f"({_fmt_num(r.lo85)}–{_fmt_num(r.hi85)}, 85%) при партии {int(r.min_pack)} шт ({r.type})"
         for r in risky_sel.itertuples(index=False)
     ]
     dns_white = risky_sel[["outlet_id", "sku_id"]].copy()
@@ -289,7 +322,7 @@ def evaluate_s3_on_val(d: Data, stats: pd.DataFrame, model, top_k_per_rep: int =
         .copy()
     )
     if hasattr(model, "cb") and hasattr(modeling, "cross_validate"):
-        oof_df = modeling.cross_validate(d, stats)
+        oof_df = modeling.cross_validate(d, stats, n_seeds=1, with_risk=False)
         vp["pred"] = np.clip(oof_df["pred_cb"].to_numpy(dtype=float), 0.0, None)
     else:
         vp["pred"] = np.clip(np.asarray(model.predict(vp[["outlet_id", "sku_id"]]), dtype=float), 0.0, None)
@@ -299,7 +332,6 @@ def evaluate_s3_on_val(d: Data, stats: pd.DataFrame, model, top_k_per_rep: int =
     vp["ev_2m"] = 2.0 * vp["pred"] * vp["price_kzt"] - vp["p_fail"] * vp["min_pack"] * vp["price_kzt"]
     vp["naive_val"] = vp["pred"] * vp["price_kzt"]
 
-    # True S3 score per pair (2-month revenue if >= 1 min_pack, else -min_pack * price)
     vp["true_s3_kzt"] = np.where(
         2.0 * vp["units_per_month"] >= vp["min_pack"],
         2.0 * vp["units_per_month"] * vp["price_kzt"],
