@@ -1,0 +1,259 @@
+{
+  "selection_bias_by_group": [
+    {
+      "group": "Снеки",
+      "penetration_pct": 27.9,
+      "stocked_median": 21.0,
+      "val_median": 6.5,
+      "bias_ratio": 3.23,
+      "x_error": 2.356,
+      "log_mae": 0.8569,
+      "pred_over_fact": 1.549
+    },
+    {
+      "group": "Напитки и энергетики",
+      "penetration_pct": 48.7,
+      "stocked_median": 26.0,
+      "val_median": 8.0,
+      "bias_ratio": 3.25,
+      "x_error": 2.52,
+      "log_mae": 0.9242,
+      "pred_over_fact": 1.452
+    },
+    {
+      "group": "Импульс",
+      "penetration_pct": 40.0,
+      "stocked_median": 30.0,
+      "val_median": 9.0,
+      "bias_ratio": 3.33,
+      "x_error": 2.194,
+      "log_mae": 0.7858,
+      "pred_over_fact": 1.645
+    },
+    {
+      "group": "Шоколад плиточный",
+      "penetration_pct": 22.2,
+      "stocked_median": 16.0,
+      "val_median": 4.5,
+      "bias_ratio": 3.56,
+      "x_error": 2.194,
+      "log_mae": 0.7858,
+      "pred_over_fact": 1.21
+    },
+    {
+      "group": "Корма для животных",
+      "penetration_pct": 12.4,
+      "stocked_median": 26.3,
+      "val_median": 3.5,
+      "bias_ratio": 7.52,
+      "x_error": 3.864,
+      "log_mae": 1.3517,
+      "pred_over_fact": 1.14
+    }
+  ],
+  "bias_by_outlet_type": [
+    {
+      "log_mae": 0.8115,
+      "x_error": 2.251,
+      "wape": 0.701,
+      "within_30pct": 0.278,
+      "pred_over_fact": 0.451,
+      "type": "сеть",
+      "n": 18
+    },
+    {
+      "log_mae": 0.6675,
+      "x_error": 1.949,
+      "wape": 0.612,
+      "within_30pct": 0.258,
+      "pred_over_fact": 1.013,
+      "type": "супермаркет",
+      "n": 93
+    },
+    {
+      "log_mae": 0.9093,
+      "x_error": 2.483,
+      "wape": 0.789,
+      "within_30pct": 0.206,
+      "pred_over_fact": 1.278,
+      "type": "АЗС",
+      "n": 176
+    },
+    {
+      "log_mae": 0.9345,
+      "x_error": 2.546,
+      "wape": 1.081,
+      "within_30pct": 0.168,
+      "pred_over_fact": 1.681,
+      "type": "магазин у дома",
+      "n": 967
+    },
+    {
+      "log_mae": 0.9321,
+      "x_error": 2.54,
+      "wape": 1.05,
+      "within_30pct": 0.178,
+      "pred_over_fact": 1.701,
+      "type": "продуктовый",
+      "n": 366
+    },
+    {
+      "log_mae": 1.005,
+      "x_error": 2.732,
+      "wape": 1.445,
+      "within_30pct": 0.125,
+      "pred_over_fact": 2.296,
+      "type": "кафе",
+      "n": 125
+    },
+    {
+      "log_mae": 1.0769,
+      "x_error": 2.936,
+      "wape": 1.51,
+      "within_30pct": 0.096,
+      "pred_over_fact": 2.336,
+      "type": "киоск",
+      "n": 255
+    }
+  ],
+  "k_curve": [
+    {
+      "max_non_ka_cats": 6,
+      "s2_insample_log_mae": 0.522,
+      "s2_insample_x_error": 1.685,
+      "s2_oof_log_mae": 0.6562,
+      "s2_oof_x_error": 1.927,
+      "s2_oof_wape": 0.652,
+      "method": "baseline_type",
+      "k": 6
+    },
+    {
+      "max_non_ka_cats": 3,
+      "s2_insample_log_mae": 0.5773,
+      "s2_insample_x_error": 1.781,
+      "s2_oof_log_mae": 0.6512,
+      "s2_oof_x_error": 1.918,
+      "s2_oof_wape": 0.63,
+      "method": "1d_l1_log_pred",
+      "k": 3
+    },
+    {
+      "max_non_ka_cats": 3,
+      "s2_insample_log_mae": 0.5833,
+      "s2_insample_x_error": 1.792,
+      "s2_oof_log_mae": 0.6598,
+      "s2_oof_x_error": 1.934,
+      "s2_oof_wape": 0.647,
+      "method": "business_tree",
+      "k": 3
+    },
+    {
+      "max_non_ka_cats": 4,
+      "s2_insample_log_mae": 0.5537,
+      "s2_insample_x_error": 1.74,
+      "s2_oof_log_mae": 0.6436,
+      "s2_oof_x_error": 1.903,
+      "s2_oof_wape": 0.638,
+      "method": "1d_l1_log_pred",
+      "k": 4
+    },
+    {
+      "max_non_ka_cats": 4,
+      "s2_insample_log_mae": 0.5486,
+      "s2_insample_x_error": 1.731,
+      "s2_oof_log_mae": 0.6458,
+      "s2_oof_x_error": 1.907,
+      "s2_oof_wape": 0.641,
+      "method": "business_tree",
+      "k": 4
+    },
+    {
+      "max_non_ka_cats": 5,
+      "s2_insample_log_mae": 0.5352,
+      "s2_insample_x_error": 1.708,
+      "s2_oof_log_mae": 0.6496,
+      "s2_oof_x_error": 1.915,
+      "s2_oof_wape": 0.646,
+      "method": "1d_l1_log_pred",
+      "k": 5
+    },
+    {
+      "max_non_ka_cats": 5,
+      "s2_insample_log_mae": 0.5333,
+      "s2_insample_x_error": 1.705,
+      "s2_oof_log_mae": 0.6461,
+      "s2_oof_x_error": 1.908,
+      "s2_oof_wape": 0.644,
+      "method": "business_tree",
+      "k": 5
+    },
+    {
+      "max_non_ka_cats": 6,
+      "s2_insample_log_mae": 0.5252,
+      "s2_insample_x_error": 1.691,
+      "s2_oof_log_mae": 0.6524,
+      "s2_oof_x_error": 1.92,
+      "s2_oof_wape": 0.648,
+      "method": "1d_l1_log_pred",
+      "k": 6
+    },
+    {
+      "max_non_ka_cats": 6,
+      "s2_insample_log_mae": 0.5216,
+      "s2_insample_x_error": 1.685,
+      "s2_oof_log_mae": 0.6535,
+      "s2_oof_x_error": 1.922,
+      "s2_oof_wape": 0.65,
+      "method": "business_tree",
+      "k": 6
+    }
+  ],
+  "do_not_sell_backtest": {
+    "cutoff": "2026-09-29",
+    "total_pairs": 41665,
+    "total_dead_oct_nov": 9294,
+    "starter_10w": {
+      "flagged": 5156,
+      "false_positive_rate_pct": 15.54,
+      "dead_recall_pct": 46.86,
+      "choc_flagged": 1724,
+      "choc_fp_pct": 36.25
+    },
+    "rhythm_seasonal": {
+      "flagged": 4309,
+      "false_positive_rate_pct": 4.78,
+      "dead_recall_pct": 44.15,
+      "choc_flagged": 1171,
+      "choc_fp_pct": 14.6
+    }
+  },
+  "s3_val_simulation": {
+    "naive_n": 300,
+    "naive_s3_kzt": 11408310.0,
+    "naive_fail_rate_pct": 38.0,
+    "ev_n": 300,
+    "ev_s3_kzt": 12046590.0,
+    "ev_fail_rate_pct": 32.67
+  },
+  "category_stability_no_nov": {
+    "cutoff": "2026-10-31",
+    "pairs_total": 120000,
+    "pairs_changed": 22402,
+    "pairs_changed_pct": 18.67,
+    "outlets_changed_any_sku": 2855,
+    "outlets_changed_pct": 95.17,
+    "changed_pct_old_outlets": 18.67,
+    "changed_pct_new_outlets": 18.65,
+    "changed_pct_ka": 0.0
+  },
+  "sku_S19_rules": [
+    "SKU S19 (Энергетик 0,45 л, группа «Напитки и энергетики») — точность объяснения мелким деревом (depth<=3): 87.6%",
+    "  - C1 (n=1380): магазин у дома (100%); медиана площади 51 м², оборот группы 72 шт/мес → прогноз 20.0 шт/мес. Пример: O0001 (магазин у дома, Р12, 54 м², прогноз 20.0 шт/мес)",
+    "  - C2 (n=202): кафе (100%); медиана площади 75 м², оборот группы 52 шт/мес → прогноз 22.0 шт/мес. Пример: O0021 (кафе, Р09, 66 м², прогноз 22.0 шт/мес)",
+    "  - C3 (n=592): продуктовый (100%); медиана площади 110 м², оборот группы 124 шт/мес → прогноз 28.0 шт/мес. Пример: O0002 (продуктовый, Р03, 130 м², прогноз 28.0 шт/мес)",
+    "  - C4 (n=274): киоск (100%); медиана площади 10 м², оборот группы 75 шт/мес → прогноз 31.0 шт/мес. Пример: O0026 (киоск, Р02, 11 м², прогноз 31.0 шт/мес)",
+    "  - C5 (n=151): супермаркет (100%); медиана площади 596 м², оборот группы 241 шт/мес → прогноз 40.5 шт/мес. Пример: O0019 (супермаркет, Р09, 762 м², прогноз 40.5 шт/мес)",
+    "  - C6 (n=256): АЗС (100%); медиана площади 38 м², оборот группы 236 шт/мес → прогноз 85.5 шт/мес. Пример: O0005 (АЗС, Р05, 29 м², прогноз 85.5 шт/мес)",
+    "  - KA (n=145): Ключевые клиенты (сети, 145 точек): отдельный масштаб, медиана 178.5 шт/мес. Пример: O0006 (сеть, Р02, 2280 м², прогноз 178.5 шт/мес)"
+  ]
+}

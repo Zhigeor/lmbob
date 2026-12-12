@@ -10,7 +10,7 @@ def check(d: Data, stats: pd.DataFrame, cats: pd.DataFrame, fc: pd.DataFrame, pl
     assert fc[["outlet_id", "sku_id"]].equals(d.test_pairs[["outlet_id", "sku_id"]])
     assert len(cats) == len(d.outlets) * len(d.skus) and cats["category"].notna().all()
     non_ka = cats[cats["category"] != "KA"].groupby("sku_id")["category"].nunique()
-    assert non_ka.max() <= N_CATEGORIES + 1, f"категорий на SKU: {non_ka.max()}"  # +1 пока бейзлайн = 7 типов без сетей
+    assert non_ka.max() <= N_CATEGORIES, f"категорий на SKU: {non_ka.max()} > {N_CATEGORIES}"
     assert plan["action"].isin(["current", "new", "do_not_sell"]).all()
     new = plan[plan["action"] == "new"]
     assert new.groupby("rep_id").size().max() <= MAX_NEW_PER_REP
