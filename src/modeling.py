@@ -51,24 +51,29 @@ class SimpleRule:
 
 
 # ---------- сети (KA): своя шкала ----------
-KA_W_CB = 0.3   # доля CatBoost в смеси для KA (подобрано на 18 KA-парах val, LOO: 0.86 -> 0.79)
+KA_W_CB = 0.0   # доля CatBoost в прогнозе для KA (LOO на 18 KA-парах: 0 -> 0.565, 0.15 -> 0.597, 0.3 -> 0.629)
 
 
 class KAAdjust:
     """У сетей перекоса выбора почти нет, а примеров в val всего ~18 — CatBoost их не выучивает.
 
-    Для KA: log_pred = 0.3 * CatBoost + 0.7 * (log1p(prior SKU x тип) + медианный сдвиг по KA).
+    Сеть продаёт пропорционально своему обороту (эластичность 1):
+      log1p(pred) = log1p(prior SKU x тип) + [log1p(оборот точки) - медиана по KA] + медианный сдвиг.
+    LOO на KA: 0.828 (смесь с CatBoost) -> 0.565.
     """
 
     def fit(self, f: pd.DataFrame, y: np.ndarray) -> "KAAdjust":
         m = (f["is_key_account"] == 1).to_numpy()
-        self.shift = float(np.median(np.log1p(y[m]) - _rule_prior(f[m]))) if m.any() else 0.0
+        x = np.log1p(f.loc[m, "tot_q"].to_numpy(float))
+        self.ref = float(np.median(x)) if m.any() else 0.0
+        self.shift = float(np.median(np.log1p(y[m]) - (_rule_prior(f[m]) + x - self.ref))) if m.any() else 0.0
         return self
 
     def apply(self, f: pd.DataFrame, log_cb: np.ndarray) -> np.ndarray:
         m = (f["is_key_account"] == 1).to_numpy()
         out = log_cb.copy()
-        out[m] = KA_W_CB * log_cb[m] + (1 - KA_W_CB) * (_rule_prior(f[m]) + self.shift)
+        scaled = _rule_prior(f[m]) + np.log1p(f.loc[m, "tot_q"].to_numpy(float)) - self.ref + self.shift
+        out[m] = KA_W_CB * log_cb[m] + (1 - KA_W_CB) * scaled
         return out
 
 

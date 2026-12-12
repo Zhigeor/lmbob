@@ -24,3 +24,13 @@
 - Model.predict_quantiles / predict_mean / predict_risk; planning ПК-2 подхватил predict_quantiles автоматически.
 - Слияние ml+biz в main без конфликтов; solve.py 347 c (было 40 c: многократные predict на 120k пар в коде ПК-2) — TODO кэш признаков/прогнозов.
 - plan: new 450 строк = 44.7 млн ₸ (топ — сети), categories: 6 + KA на SKU.
+
+## 2026-12-12 ~15:00
+- Проверка слияния ml+biz: planning берёт predict_quantiles (corr 1.0 с predict_risk), validate OK, cats+plan 1 c; fit 304 c (5 сидов 250 c + квантили 87 c). main запушен (0f2de5d).
+- Кэш прогнозов в Model (выход побайтно тот же).
+- KAAdjust v2: prior × (оборот точки / медиана KA), без CatBoost: LOO KA 0.828 → 0.565; в 1-seed OOF KA 0.604.
+- Признаки сродства точки/района к группе (district/type_group_share, over_index) — Корма не улучшили (0.652), всё 0.5122 (1 seed).
+- src/stage1.py: CatBoost на 37k стоящих парах (LOO-профиль), признак s1_log: одиночный MAE 0.623 vs prior 0.656. Идёт OOF (experiments/cv_quick.py stage1) и отбор признаков (experiments/feature_select.py).
+- Ошибка: отклонённый пользователем вызов всё же записал правку features.py → задвоение строк s1; убрано.
+- Stage 1 OOF (1 seed): 0.5122 → 0.5060 (Корма 0.652→0.644, Напитки →0.496, new 0.554). Принято.
+- Отбор признаков (без stage1): placements убрать → 0.5118 (шум); остальное считается.

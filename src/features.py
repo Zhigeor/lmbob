@@ -17,6 +17,7 @@ from .config import HIST_END
 from .data import Data
 
 CAT_COLS = ["sku_id", "group", "type", "locality", "district"]
+USE_STAGE1 = True   # признак s1_log: модель на истории (src/stage1.py)
 K_NEIGHBORS = 20
 
 
@@ -27,6 +28,7 @@ class Context:
     sku: pd.DataFrame             # атрибуты SKU, index = sku_id
     priors: dict                  # имя -> (ключевые колонки, DataFrame с медианой и проникновением)
     knn: pd.DataFrame             # index = (outlet_id, sku_id): соседская статистика
+    s1: pd.Series | None = None   # Stage 1: log-прогноз модели на истории для всех пар
 
 
 def _outlet_table(d: Data, stats: pd.DataFrame) -> pd.DataFrame:
@@ -139,7 +141,11 @@ def build_context(d: Data, stats: pd.DataFrame) -> Context:
     sku = d.skus.set_index("sku_id")[["group", "price_kzt", "weight_kg", "min_pack"]].copy()
     priors = _priors(d, stats, outlet)
     priors.update(_placement_priors(placements(d, stats), outlet))
-    return Context(outlet, sku, priors, _knn(d, stats, outlet))
+    s1 = None
+    if USE_STAGE1:
+        from .stage1 import fit_predict_all
+        s1 = fit_predict_all(stats, outlet, sku)
+    return Context(outlet, sku, priors, _knn(d, stats, outlet), s1)
 
 
 def build_features(ctx: Context, pairs: pd.DataFrame) -> pd.DataFrame:
@@ -161,9 +167,24 @@ def build_features(ctx: Context, pairs: pd.DataFrame) -> pd.DataFrame:
     for c in gq.columns:  # доли всех групп — «кто ходит в точку»
         f["share::" + c[4:]] = gq[c].to_numpy()[oi] / f["tot_q"].clip(lower=1e-9).to_numpy()
 
+    # «любит ли район / точка эту группу» относительно типичной точки своего типа
+    # (скрытые локальные кластеры: владельцы животных, школа рядом и т.п.)
+    share = gq.div(o["tot_q"].clip(lower=1e-9), axis=0)
+    share.columns = [c[4:] for c in share.columns]
+    dist_med = share.groupby(o["district"]).median()
+    type_med = share.groupby(o["type"]).median()
+    own_share = share.to_numpy()[oi, gi]
+    f["district_group_share"] = dist_med.to_numpy()[dist_med.index.get_indexer(f["district"]), gi]
+    f["type_group_share"] = type_med.to_numpy()[type_med.index.get_indexer(f["type"]), gi]
+    f["group_over_index"] = own_share - f["type_group_share"]
+    f["district_over_index"] = f["district_group_share"] - f["type_group_share"]
+
     for name, (keys, tab) in ctx.priors.items():
         f = f.merge(tab, on=["sku_id"] + keys, how="left")
     f = f.join(ctx.knn, on=["outlet_id", "sku_id"])
+    if ctx.s1 is not None:
+        f = f.join(ctx.s1, on=["outlet_id", "sku_id"])
+        f["s1_minus_prior"] = f["s1_log"] - np.log1p(f["pr_type_median"].fillna(f["pr_sku_median"]).fillna(0))
 
     # логарифмы для удобства и простого правила
     for c in ["tot_q", "tot_kzt", "own_group_q", "pr_type_median", "pr_district_median",
