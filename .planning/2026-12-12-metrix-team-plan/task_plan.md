@@ -4,7 +4,7 @@
 Команда сдаёт 4 файла + воспроизводимый код + pptx до 13.12 11:00, работая параллельно на двух ПК без конфликтов в git.
 
 ## Next Step
-ПК-1: CV-обвязка + простое правило + CatBoost на val_pairs (src/modeling.py); ПК-2: categories.py на Model.predict.
+ПК-1: сабмит #1 (submission/forecast.csv) → сверить с OOF 0.511; затем predict_quantiles для риска (EV в S3).
 
 ## Current Phase
 Phase 3
@@ -42,6 +42,7 @@ Phase 3
 |----------|-----------|
 | Валидация GroupKFold по outlet_id на val | точки val и test не пересекаются |
 | Финальная модель учится на val, история — признаки | перекос 0.3–0.45×, val = целевое распределение |
+| KA: смесь 0.3·CB + 0.7·prior | 18 KA в val, перекоса нет; OOF 0.86→0.83 |
 | Окружение: обычный .venv + requirements.txt | Windows + возможно Mac; жюри запускает «на обычном ноутбуке» |
 
 ## Errors Encountered

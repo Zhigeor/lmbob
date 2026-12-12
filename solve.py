@@ -22,7 +22,7 @@ def main() -> None:
     d = load(args.data)
     stats = cleaning.pair_stats(d)
     model = modeling.fit(d, stats)
-    print("val (in-sample для бейзлайна):", self_check(model.predict(d.val_pairs), d.val_pairs["units_per_month"]))
+    print("val in-sample (честная оценка — experiments/run_cv.py):", self_check(model.predict(d.val_pairs), d.val_pairs["units_per_month"]))
 
     fc = d.test_pairs[["outlet_id", "sku_id"]].copy()
     fc["units_per_month"] = np.round(model.predict(fc), 2)
