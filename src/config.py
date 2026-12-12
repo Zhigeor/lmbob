@@ -16,3 +16,4 @@ SEED = 42
 ARTIFACTS = REPO_ROOT / "artifacts"   # промежуточные файлы, не коммитим
 N_THREADS = 4                         # фиксировано: одинаковый ответ на любом ПК
 N_CATEGORIES = 6                      # до 6 на товар + KA
+N_SEEDS = 5                           # усреднение CatBoost по сидам SEED..SEED+4 (детерминировано)

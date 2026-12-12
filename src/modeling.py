@@ -14,12 +14,15 @@
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 from catboost import CatBoostRegressor, Pool
 from sklearn.model_selection import GroupKFold
 
-from .config import N_THREADS, SEED
+from .config import N_SEEDS, N_THREADS, SEED
 from .data import Data
 from .features import CAT_COLS, Context, build_context, build_features
 
@@ -74,20 +77,96 @@ def _xy(f: pd.DataFrame) -> pd.DataFrame:
     return f.drop(columns=DROP)
 
 
-def _fit_cb(f: pd.DataFrame, y: np.ndarray, params: dict | None = None) -> CatBoostRegressor:
-    x = _xy(f)
-    m = CatBoostRegressor(**(params or CB_PARAMS))
-    m.fit(Pool(x, np.log1p(y), cat_features=CAT_COLS))
-    return m
+class SeedBag:
+    """N_SEEDS одинаковых CatBoost с разными сидами; прогноз = среднее log-прогнозов (меньше разброс)."""
+
+    def __init__(self, models: list[CatBoostRegressor]):
+        self.models = models
+
+    def predict(self, pool: Pool) -> np.ndarray:
+        return np.mean([m.predict(pool) for m in self.models], axis=0)
 
 
-def _pred_cb(m: CatBoostRegressor, f: pd.DataFrame) -> np.ndarray:
+def _fit_cb(f: pd.DataFrame, y: np.ndarray, params: dict | None = None, n_seeds: int = N_SEEDS) -> SeedBag:
+    pool = Pool(_xy(f), np.log1p(y), cat_features=CAT_COLS)
+    base = params or CB_PARAMS
+    models = []
+    for i in range(n_seeds):
+        m = CatBoostRegressor(**{**base, "random_seed": base["random_seed"] + i})
+        m.fit(pool)
+        models.append(m)
+    return SeedBag(models)
+
+
+def _pred_cb(m: SeedBag, f: pd.DataFrame) -> np.ndarray:
     return m.predict(Pool(_xy(f), cat_features=CAT_COLS))
 
 
+# ---------- неопределённость: квантили, риск провала, среднее ----------
+ALPHAS = np.round(np.r_[0.025, 0.05, 0.075, np.arange(0.1, 0.901, 0.05), 0.925, 0.95, 0.975], 3)  # 23 квантиля
+QPARAMS = {**CB_PARAMS, "loss_function": "MultiQuantile:alpha=" + ",".join(map(str, ALPHAS)),
+           "iterations": 800, "learning_rate": 0.05}
+
+
+def _fit_q(f: pd.DataFrame, y: np.ndarray) -> CatBoostRegressor:
+    m = CatBoostRegressor(**QPARAMS)
+    m.fit(Pool(_xy(f), np.log1p(y), cat_features=CAT_COLS))
+    return m
+
+
+def _pred_q(m: CatBoostRegressor, f: pd.DataFrame) -> np.ndarray:
+    """(n, 23) квантилей log1p(y), отсортированы по строке (без пересечений)."""
+    return np.sort(np.asarray(m.predict(Pool(_xy(f), cat_features=CAT_COLS))), axis=1)
+
+
+CALIBRATION = Path(__file__).with_name("calibration.json")   # пишет experiments/run_cv.py по OOF
+
+
+def load_calibration() -> dict | None:
+    return json.loads(CALIBRATION.read_text(encoding="utf-8")) if CALIBRATION.exists() else None
+
+
+def calibrate_qlog(point: np.ndarray, qlog_raw: np.ndarray, cal: dict | None) -> np.ndarray:
+    """Калибровка интервалов (сырые квантили CatBoost слишком узкие: 85% накрывал 49%).
+
+    log1p(y)_alpha = point + spread * Z_alpha, где spread = ширина сырого 85%-интервала,
+    Z_alpha — эмпирические квантили (log1p(y) - point) / spread на OOF val_pairs.
+    """
+    a = list(ALPHAS)
+    if cal is None:
+        return qlog_raw + (point - qlog_raw[:, a.index(0.5)])[:, None]
+    spread = np.maximum(qlog_raw[:, a.index(0.925)] - qlog_raw[:, a.index(0.075)], 0.05)
+    return point[:, None] + spread[:, None] * np.asarray(cal["z"])[None, :]
+
+
+def calibrate_mean(point: np.ndarray, groups: np.ndarray, cal: dict | None) -> np.ndarray | None:
+    """E[y] = медиана * k_группы (k = sum(y) / sum(медианы) на OOF; ~1.4: медиана ниже среднего)."""
+    if cal is None:
+        return None
+    k = pd.Series(groups).map(cal["k_mean"]).fillna(cal["k_mean_all"]).to_numpy(float)
+    return np.clip(np.expm1(point), 0, None) * k
+
+
+def risk_table(qlog: np.ndarray, min_pack: np.ndarray, mean: np.ndarray | None = None) -> pd.DataFrame:
+    """Из квантилей: интервалы 85% и 95%, среднее E[y] и P(2y < min_pack) — риск «не продаст партию за 2 мес»."""
+    q = np.clip(np.expm1(qlog), 0, None)
+    a = list(ALPHAS)
+    thr = np.log1p(np.asarray(min_pack, float) / 2)
+    grid = np.r_[0.0, ALPHAS, 1.0]
+    p_fail = np.array([np.interp(t, np.r_[row[0] - 1e-9, row, row[-1] + 1e-9], grid) for t, row in zip(thr, qlog)])
+    return pd.DataFrame({
+        "lo95": q[:, a.index(0.025)], "lo85": q[:, a.index(0.075)], "q50": q[:, a.index(0.5)],
+        "hi85": q[:, a.index(0.925)], "hi95": q[:, a.index(0.975)],
+        # E[y] = интеграл квантильной функции по alpha (трапеции; хвосты — крайним квантилем)
+        "mean": mean if mean is not None else np.trapezoid(np.c_[q[:, :1], q, q[:, -1:]], np.r_[0.0, ALPHAS, 1.0], axis=1),
+        "p_fail": np.clip(p_fail, 0, 1),
+    })
+
+
 class Model:
-    def __init__(self, ctx: Context, cb: CatBoostRegressor, rule: SimpleRule, ka: KAAdjust):
-        self.ctx, self.cb, self.rule, self.ka = ctx, cb, rule, ka
+    def __init__(self, ctx: Context, cb: SeedBag, rule: SimpleRule, ka: KAAdjust, qm: CatBoostRegressor):
+        self.ctx, self.cb, self.rule, self.ka, self.qm = ctx, cb, rule, ka, qm
+        self.cal = load_calibration()
 
     def features(self, pairs: pd.DataFrame) -> pd.DataFrame:
         return build_features(self.ctx, pairs)
@@ -99,6 +178,32 @@ class Model:
     def predict(self, pairs: pd.DataFrame) -> np.ndarray:
         return np.clip(np.expm1(self.predict_log(pairs)), 0, None)
 
+    def _qlog(self, pairs: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+        f = self.features(pairs)
+        point = self.ka.apply(f, _pred_cb(self.cb, f))
+        return f, calibrate_qlog(point, _pred_q(self.qm, f), self.cal), point
+
+    def predict_quantiles(self, pairs: pd.DataFrame) -> pd.DataFrame:
+        """Квантили шт/мес; колонки = уровни ALPHAS (float: 0.025 … 0.975). Медиана = predict()."""
+        _, qlog, _ = self._qlog(pairs)
+        return pd.DataFrame(np.clip(np.expm1(qlog), 0, None), columns=list(ALPHAS))
+
+    def predict_mean(self, pairs: pd.DataFrame) -> np.ndarray:
+        """Ожидаемое E[y] шт/мес (для денег: EV, суммы по ТП). predict() — медиана, она ниже (~в 1.4 раза)."""
+        f = self.features(pairs)
+        point = self.ka.apply(f, _pred_cb(self.cb, f))
+        m = calibrate_mean(point, f["group"].to_numpy(), self.cal)
+        return m if m is not None else np.clip(np.expm1(point), 0, None)
+
+    def predict_risk(self, pairs: pd.DataFrame) -> pd.DataFrame:
+        """Для плана (S3): lo95, lo85, q50, hi85, hi95, mean (шт/мес) и p_fail = P(2y < min_pack).
+
+        Квантили сдвинуты так, чтобы их медиана совпала с точечным прогнозом predict() (вкл. KA-поправку).
+        EV в тенге за 2 мес: 2 * mean * price - p_fail * min_pack * price.
+        """
+        f, qlog, point = self._qlog(pairs)
+        return risk_table(qlog, f["min_pack"].to_numpy(), calibrate_mean(point, f["group"].to_numpy(), self.cal))
+
     def predict_rule(self, pairs: pd.DataFrame) -> np.ndarray:
         return np.clip(np.expm1(self.rule.predict_log(self.features(pairs))), 0, None)
 
@@ -107,11 +212,12 @@ def fit(d: Data, stats: pd.DataFrame) -> Model:
     ctx = build_context(d, stats)
     f = build_features(ctx, d.val_pairs)
     y = d.val_pairs["units_per_month"].to_numpy(float)
-    return Model(ctx, _fit_cb(f, y), SimpleRule().fit(f, y), KAAdjust().fit(f, y))
+    return Model(ctx, _fit_cb(f, y), SimpleRule().fit(f, y), KAAdjust().fit(f, y), _fit_q(f, y))
 
 
 # ---------- честная проверка (OOF по точкам) ----------
-def cross_validate(d: Data, stats: pd.DataFrame, params: dict | None = None) -> pd.DataFrame:
+def cross_validate(d: Data, stats: pd.DataFrame, params: dict | None = None,
+                   n_seeds: int = N_SEEDS, with_risk: bool = True) -> pd.DataFrame:
     """OOF-прогнозы на val_pairs: GroupKFold по outlet_id (точки val и test не пересекаются).
 
     Возвращает val_pairs + признаки + колонки pred_cb, pred_rule, pred_baseline_prior.
@@ -120,13 +226,21 @@ def cross_validate(d: Data, stats: pd.DataFrame, params: dict | None = None) -> 
     f = build_features(ctx, d.val_pairs)
     y = d.val_pairs["units_per_month"].to_numpy(float)
     oof_cb, oof_rule = np.zeros(len(f)), np.zeros(len(f))
+    risk = [None] * len(f)
     for tr, te in GroupKFold(n_splits=N_FOLDS).split(f, y, groups=f["outlet_id"]):
         ftr, fte = f.iloc[tr].reset_index(drop=True), f.iloc[te].reset_index(drop=True)
-        oof_cb[te] = KAAdjust().fit(ftr, y[tr]).apply(fte, _pred_cb(_fit_cb(ftr, y[tr], params), fte))
+        oof_cb[te] = KAAdjust().fit(ftr, y[tr]).apply(fte, _pred_cb(_fit_cb(ftr, y[tr], params, n_seeds), fte))
+        if with_risk:
+            qlog = calibrate_qlog(oof_cb[te], _pred_q(_fit_q(ftr, y[tr]), fte), None)   # сырые: по ним учится калибровка
+            rt = risk_table(qlog, fte["min_pack"].to_numpy())
+            for j, i in enumerate(te):
+                risk[i] = rt.iloc[j]
         oof_rule[te] = SimpleRule().fit(ftr, y[tr]).predict_log(fte)
     out = f.copy()
     out["y"] = y
     out["pred_cb"] = np.clip(np.expm1(oof_cb), 0, None)
     out["pred_rule"] = np.clip(np.expm1(oof_rule), 0, None)
     out["pred_prior"] = np.expm1(_rule_prior(f))
+    if with_risk:
+        out = pd.concat([out, pd.DataFrame(risk).reset_index(drop=True).add_prefix("r_")], axis=1)
     return out
