@@ -93,6 +93,9 @@ def load_metrics() -> dict:
     thr = _get(s3, ["white_dns_threshold"], 0.9)
     m["white_thr"] = thr
     m["white_prec"] = next((r["precision_fail"] for r in _get(s3, ["white_dns_curve"], []) if abs(r["t"] - thr) < 1e-9), 0.913)
+    kc = {(r.get("method"), r.get("k")): r for r in _get(_read_json(REPORTS / "biz_summary.json"), ["k_curve_oof"], [])}
+    m["s2_base"] = _get(kc, [("baseline_type", 6), "s2_insample_x_error"], 1.685)
+    m["s2_k6"] = next((r["s2_insample_x_error"] for (meth, k), r in kc.items() if k == 6 and meth != "baseline_type"), 1.601)
     rows = {r["variant"]: r for r in _get(s2, ["rows"], [])}
     m["s2_old"] = _get(rows, ["model_all (было)", "proxy_pot_q_janfeb", "x_error"], None)
     m["s2_new"] = _get(rows, ["history_q_janfeb", "proxy_pot_q_janfeb", "x_error"], None)
@@ -117,6 +120,7 @@ def load_metrics() -> dict:
         "dns_fp_ratio": f"{m['dns_fp_starter'] / max(m['dns_fp_ours'], 1e-9):.1f}×",
         "dns_prec_range": f"{m['dns_prec_min']:.0%}–{m['dns_prec_max']:.0%}",
         "white_thr": f"{m['white_thr']:.0%}", "white_prec": f"{m['white_prec']:.0%}",
+        "s2_base_x_error": f"{m['s2_base']:.2f}×", "s2_k6_x_error": f"{m['s2_k6']:.2f}×",
         "s2_proxy": (f"{m['s2_old']:.2f}× → {m['s2_new']:.2f}×" if m["s2_old"] and m["s2_new"] else ""),
     }
     return f
@@ -365,7 +369,7 @@ def build_presentation() -> Path:
     _add_rect(s1, 0.55, 5.82, 12.23, 0.98, C_TEAL_BG, border=C_TEAL)
     _add_textbox(
         s1, 0.78, 5.95, 11.8, 0.72,
-        "Воспроизводимость и готовность к бою:  один запуск `python solve.py` (~6–12 мин на ноутбуке, SEED = 42, повторный запуск побайтно совпадает) → `categories.csv`, `forecast.csv`, `plan.csv` с готовыми пояснениями `reason` для 30 ТП и 5 супервайзеров.",
+        "Воспроизводимость и готовность к бою:  один запуск `python solve.py` (~14 мин на ноутбуке, SEED = 42, повторный запуск побайтно совпадает) → `categories.csv`, `forecast.csv`, `plan.csv` с готовыми пояснениями `reason` для 30 ТП и 5 супервайзеров.",
         size=11.5, bold=False, color=C_NAVY,
     )
     _add_footer(s1, "Тайминг презентации: 5 минут (7 слайдов) + 3 минуты Q&A  •  Все цифры — честная проверка OOF и бэктест")
@@ -472,7 +476,7 @@ def build_presentation() -> Path:
     _add_textbox(s4, 0.62, 5.04, 6.0, 0.32, "Почему выбрано K = 6 + KA (и как ведёт себя кривая):", size=11, bold=True, color=C_NAVY)
     _add_bullets(s4, 0.62, 5.38, 6.0, 1.55, [
         ("Даже K = 4 бьёт 6 типов бейзлайна: ", "ошибка S2 падает с 1.685× до 1.639× (OOF: 1.927× → 1.813×)."),
-        ("K = 6 даёт минимум ошибки S2: ", "1.601× (log_mae 0.471 vs 0.522 у бейзлайна)."),
+        ("K = 6 даёт минимум ошибки S2: ", "1.601× (log_mae 0.471 vs 0.522 у бейзлайна). Разбивать стоящие пары по истории вместо модели — не лучше (проверили, отказались)."),
         ("Стабильность (без ноября 2026): ", "сети KA — 0% смен; старые точки — переходы на границах (38%), новые — 51% (пересмотр раз в квартал)."),
     ], size=10.0, space_after=4)
 
@@ -596,7 +600,7 @@ def build_presentation() -> Path:
         (f"Мёртвые пробы (1 отгрузка, ≥ 90 дн; точность {METRICS['dns_prec_range']} на 4 срезах): ", f"{dead_txt} — товар завис."),
         (f"Белые пятна с риском провала ≥ {METRICS['white_thr']} (на val точность {METRICS['white_prec']}): ", white_txt or "—"),
         ("Защита сезонного шоколада: ", "живые точки шоколада паузят летом и возвращаются в октябре — правило по ритму их не отрезает."),
-        ("Сводка для 5 супервайзеров: ", f"{PLAN_STATS['n_new']} постановок = +{total_new_all / 1e6:.1f} млн ₸/мес ({PLAN_STATS['new_kg'] / 1000:.1f} т), {PLAN_STATS['n_dns']:,} стоп-сигналов.".replace(",", " ")),
+        ("Сводка для 5 супервайзеров: ", f"{PLAN_STATS['n_new']} постановок = +{total_new_all / 1e6:.1f} млн ₸/мес ({PLAN_STATS['new_kg'] / 1000:.1f} т), " + f"{PLAN_STATS['n_dns']:,}".replace(",", " ") + " стоп-сигналов."),
     ]
     _add_bullets(s6, 0.62, 4.56, 6.5, 2.35, dns_bullets, size=9.6, space_after=4)
 
