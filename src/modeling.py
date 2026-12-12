@@ -260,26 +260,40 @@ def fit(d: Data, stats: pd.DataFrame) -> Model:
 
 
 # ---------- честная проверка (OOF по точкам) ----------
+def _cv_fold(f: pd.DataFrame, y: np.ndarray, tr: np.ndarray, te: np.ndarray, params, n_seeds: int, with_risk: bool):
+    """Один фолд OOF. Фолды независимы, поэтому результат не зависит от того, параллельно ли они считаются."""
+    ftr, fte = f.iloc[tr].reset_index(drop=True), f.iloc[te].reset_index(drop=True)
+    cb = KAAdjust().fit(ftr, y[tr]).apply(fte, _pred_cb(_fit_cb(ftr, y[tr], params, n_seeds), fte))
+    rt = None
+    if with_risk:
+        qlog = calibrate_qlog(cb, _pred_q(_fit_q(ftr, y[tr]), fte), None)   # сырые: по ним учится калибровка
+        rt = risk_table(qlog, fte["min_pack"].to_numpy())
+    return te, cb, SimpleRule().fit(ftr, y[tr]).predict_log(fte), rt
+
+
 def cross_validate(d: Data, stats: pd.DataFrame, params: dict | None = None,
-                   n_seeds: int = N_SEEDS, with_risk: bool = True) -> pd.DataFrame:
+                   n_seeds: int = N_SEEDS, with_risk: bool = True, n_jobs: int = N_FOLDS) -> pd.DataFrame:
     """OOF-прогнозы на val_pairs: GroupKFold по outlet_id (точки val и test не пересекаются).
 
-    Возвращает val_pairs + признаки + колонки pred_cb, pred_rule, pred_baseline_prior.
+    Фолды считаются параллельно (потоки: CatBoost отпускает GIL), каждый со своими N_THREADS —
+    ответ тот же, что при последовательном счёте, но в ~n_jobs раз быстрее на многоядерном ПК.
+    Возвращает val_pairs + признаки + колонки pred_cb, pred_rule, pred_prior (+ r_* при with_risk).
     """
+    from joblib import Parallel, delayed
+
     ctx = build_context(d, stats)
     f = build_features(ctx, d.val_pairs)
     y = d.val_pairs["units_per_month"].to_numpy(float)
     oof_cb, oof_rule = np.zeros(len(f)), np.zeros(len(f))
     risk = [None] * len(f)
-    for tr, te in GroupKFold(n_splits=N_FOLDS).split(f, y, groups=f["outlet_id"]):
-        ftr, fte = f.iloc[tr].reset_index(drop=True), f.iloc[te].reset_index(drop=True)
-        oof_cb[te] = KAAdjust().fit(ftr, y[tr]).apply(fte, _pred_cb(_fit_cb(ftr, y[tr], params, n_seeds), fte))
-        if with_risk:
-            qlog = calibrate_qlog(oof_cb[te], _pred_q(_fit_q(ftr, y[tr]), fte), None)   # сырые: по ним учится калибровка
-            rt = risk_table(qlog, fte["min_pack"].to_numpy())
+    folds = list(GroupKFold(n_splits=N_FOLDS).split(f, y, groups=f["outlet_id"]))
+    results = Parallel(n_jobs=n_jobs, backend="threading")(
+        delayed(_cv_fold)(f, y, tr, te, params, n_seeds, with_risk) for tr, te in folds)
+    for te, cb, rule, rt in results:
+        oof_cb[te], oof_rule[te] = cb, rule
+        if rt is not None:
             for j, i in enumerate(te):
                 risk[i] = rt.iloc[j]
-        oof_rule[te] = SimpleRule().fit(ftr, y[tr]).predict_log(fte)
     out = f.copy()
     out["y"] = y
     out["pred_cb"] = np.clip(np.expm1(oof_cb), 0, None)
