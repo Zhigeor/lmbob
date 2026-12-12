@@ -3,8 +3,8 @@
 Owner: PC-2 (biz branch).
 Usage: python eda/build_deck.py -> presentation/xcelerate_metrix.pptx
 
-After PC-1 delivers final ~19:00 numbers (Stage 1 history model + new KA rule), update
-METRICS below and re-run `python eda/build_deck.py` to refresh the entire deck in <1 second.
+Метрики читаются из JSON-отчётов (load_metrics): после новой модели ПК-1 достаточно перезапустить
+experiments/run_cv.py, eda/s3_sim.py, solve.py и затем этот скрипт.
 """
 from __future__ import annotations
 
@@ -25,24 +25,105 @@ DATA = REPO_ROOT / "xcelerate-metrix-case" / "xcelerate-metrix-case" / "data"
 OUT_PPTX = REPO_ROOT / "presentation" / "xcelerate_metrix.pptx"
 
 # =============================================================================
-# SINGLE PLACE TO UPDATE FINAL ~19:00 METRICS FROM PC-1
+# МЕТРИКИ: читаются автоматически из JSON (ПК-1 обновляет модель -> перезапуск этого скрипта).
+#   artifacts/cv_report.json, artifacts/risk_report.json  (experiments/run_cv.py)
+#   reports/s3_sim.json (eda/s3_sim.py), reports/s2_proxy.json (eda/s2_proxy.py), reports/biz_summary.json
+# Запасные значения — последние проверенные цифры (OOF, 5 сидов), если файла нет.
 # =============================================================================
-METRICS = {
-    "oof_log_mae": "0.510 [UPD 19:00]",
-    "oof_x_error": "1.66×",
-    "oof_wape": "56.6%",
-    "oof_within30": "32.9%",
-    "pet_x_error": "1.91× [UPD 19:00]",
-    "ka_x_error": "2.30× [UPD 19:00]",
-    "new_outlet_x_error": "1.74×",
-    "s2_k6_x_error": "1.60×",
-    "s2_base_x_error": "1.69×",
-    "cover85": "84.4%",
-    "cover95": "94.9%",
-    "brier_pfail": "0.163",
-    "dns_fp_starter": "15.5%",
-    "dns_fp_ours": "4.8%",
-}
+ARTIFACTS = REPO_ROOT / "artifacts"
+STARTER_LOG_MAE = 0.959            # starter.ipynb на val_pairs (OOF-эквивалент, считали один раз)
+STARTER_PET_LOG_MAE = 1.373
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        import json
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _get(dct: dict, keys: list, default):
+    cur = dct
+    for k in keys:
+        if not isinstance(cur, dict) or k not in cur:
+            return default
+        cur = cur[k]
+    return cur
+
+
+def _x(log_mae: float) -> str:
+    import math
+    return f"{math.exp(log_mae):.2f}×"
+
+
+def load_metrics() -> dict:
+    cv = _read_json(ARTIFACTS / "cv_report.json")
+    rk = _read_json(ARTIFACTS / "risk_report.json")
+    s3 = _read_json(REPORTS / "s3_sim.json")
+    s2 = _read_json(REPORTS / "s2_proxy.json")
+    cb = lambda sl, k="log_mae", dflt=None: _get(cv, [sl, "catboost", k], dflt)  # noqa: E731
+    m = {
+        "log_mae": cb("all", "log_mae", 0.4797), "wape": cb("all", "wape", 0.514), "within30": cb("all", "within_30pct", 0.363),
+        "rule": _get(cv, ["all", "simple_rule", "log_mae"], 0.631),
+        "imp": cb("group=Импульс", dflt=0.381), "snk": cb("group=Снеки", dflt=0.426),
+        "drk": cb("group=Напитки и энергетики", dflt=0.449), "choc": cb("group=Шоколад плиточный", dflt=0.506),
+        "pet": cb("group=Корма для животных", dflt=0.637), "new": cb("new_outlets", dflt=0.516), "ka": cb("key_accounts", dflt=0.604),
+        "cover85": _get(rk, ["calibrated_crosshalf", "cover85"], 0.850), "cover95": _get(rk, ["calibrated_crosshalf", "cover95"], 0.951),
+        "brier": _get(rk, ["calibrated_crosshalf", "brier_p_fail"], 0.148), "brier_const": _get(rk, ["calibrated_crosshalf", "brier_const"], 0.247),
+    }
+    k15 = _get(s3, ["by_k", "15", "matched_count"], {})
+    m["s3_new"] = _get(k15, ["new_ev_month", "s3_kzt"], 7904320.0)
+    m["s3_old"] = _get(k15, ["old_ev_2x", "s3_kzt"], 7851525.0)
+    m["s3_naive"] = _get(k15, ["naive_volume", "s3_kzt"], 7769045.0)
+    m["s3_prior"] = _get(k15, ["prior_volume", "s3_kzt"], 4973735.0)
+    m["s3_random"] = _get(k15, ["random_mean_s3_kzt"], 993165.0)
+    m["s3_oracle"] = _get(k15, ["oracle", "s3_kzt"], 9820680.0)
+    m["s3_fail_new"] = _get(k15, ["new_ev_month", "fail_rate"], 0.129)
+    m["s3_fail_prior"] = _get(k15, ["prior_volume", "fail_rate"], 0.4365)
+    m["s3_n"] = _get(k15, ["new_ev_month", "n"], 433)
+    bt = _get(s3, ["do_not_sell_backtest"], {})
+    m["dns_prec_ours"] = _get(bt, ["rhythm_seasonal", "precision_no_pack_2m"], 0.953)
+    m["dns_prec_starter"] = _get(bt, ["starter_10w", "precision_no_pack_2m"], 0.8446)
+    m["dns_fp_ours"] = _get(bt, ["rhythm_seasonal", "false_positive_rate_pct"], 4.7)
+    m["dns_fp_starter"] = _get(bt, ["starter_10w", "false_positive_rate_pct"], 15.54)
+    cuts = _get(s3, ["do_not_sell_backtest_cutoffs"], {})
+    precs = [v["rhythm_seasonal"]["precision_no_pack_2m"] for v in cuts.values()] or [0.950, 0.953]
+    m["dns_prec_min"], m["dns_prec_max"] = min(precs), max(precs)
+    thr = _get(s3, ["white_dns_threshold"], 0.9)
+    m["white_thr"] = thr
+    m["white_prec"] = next((r["precision_fail"] for r in _get(s3, ["white_dns_curve"], []) if abs(r["t"] - thr) < 1e-9), 0.913)
+    rows = {r["variant"]: r for r in _get(s2, ["rows"], [])}
+    m["s2_old"] = _get(rows, ["model_all (было)", "proxy_pot_q_janfeb", "x_error"], None)
+    m["s2_new"] = _get(rows, ["history_q_janfeb", "proxy_pot_q_janfeb", "x_error"], None)
+
+    f = {
+        "oof_log_mae": f"{m['log_mae']:.4f}", "oof_x_error": _x(m["log_mae"]), "oof_wape": f"{m['wape']:.1%}",
+        "oof_within30": f"{m['within30']:.1%}", "base_x_error": _x(STARTER_LOG_MAE), "base_log_mae": f"{STARTER_LOG_MAE:.3f}",
+        "rule_x_error": _x(m["rule"]), "rule_log_mae": f"{m['rule']:.3f}",
+        "pet_x_error": _x(m["pet"]), "pet_base_x_error": _x(STARTER_PET_LOG_MAE), "ka_x_error": _x(m["ka"]),
+        "new_outlet_x_error": _x(m["new"]), "imp_x_error": _x(m["imp"]), "drk_x_error": _x(m["drk"]), "snk_x_error": _x(m["snk"]),
+        "choc_x_error": _x(m["choc"]),
+        "cover85": f"{m['cover85']:.1%}", "cover95": f"{m['cover95']:.1%}", "brier_pfail": f"{m['brier']:.3f}",
+        "brier_const": f"{m['brier_const']:.3f}",
+        "gain_rule_share": f"{(STARTER_LOG_MAE - m['rule']) / (STARTER_LOG_MAE - m['log_mae']):.0%}",
+        "gain_cb_vs_rule": f"{m['rule'] - m['log_mae']:.3f}",
+        "s3_new": f"{m['s3_new'] / 1e6:.2f} млн ₸", "s3_old": f"{m['s3_old'] / 1e6:.2f} млн ₸",
+        "s3_naive": f"{m['s3_naive'] / 1e6:.2f} млн ₸", "s3_prior": f"{m['s3_prior'] / 1e6:.2f} млн ₸",
+        "s3_random": f"{m['s3_random'] / 1e6:.2f} млн ₸", "s3_oracle": f"{m['s3_oracle'] / 1e6:.2f} млн ₸",
+        "s3_fail_new": f"{m['s3_fail_new']:.0%}", "s3_fail_prior": f"{m['s3_fail_prior']:.0%}", "s3_n": f"{m['s3_n']}",
+        "dns_prec_ours": f"{m['dns_prec_ours']:.1%}", "dns_prec_starter": f"{m['dns_prec_starter']:.1%}",
+        "dns_fp_ours": f"{m['dns_fp_ours']:.1f}%", "dns_fp_starter": f"{m['dns_fp_starter']:.1f}%",
+        "dns_fp_ratio": f"{m['dns_fp_starter'] / max(m['dns_fp_ours'], 1e-9):.1f}×",
+        "dns_prec_range": f"{m['dns_prec_min']:.0%}–{m['dns_prec_max']:.0%}",
+        "white_thr": f"{m['white_thr']:.0%}", "white_prec": f"{m['white_prec']:.0%}",
+        "s2_proxy": (f"{m['s2_old']:.2f}× → {m['s2_new']:.2f}×" if m["s2_old"] and m["s2_new"] else ""),
+    }
+    return f
+
+
+METRICS = load_metrics()
+PLAN_STATS: dict = {}
 
 # Color palette (matching reports/ charts)
 C_NAVY = RGBColor(0x1B, 0x36, 0x5D)
@@ -215,6 +296,12 @@ def _load_rep01_preview():
         .sort_values("amount_kzt", ascending=False)
     )
     total_new_all = plan.loc[plan["action"] == "new", "amount_kzt"].sum()
+    global PLAN_STATS
+    PLAN_STATS = {
+        "n_new": int((plan["action"] == "new").sum()),
+        "n_dns": int((plan["action"] == "do_not_sell").sum()),
+        "new_kg": float(plan.loc[plan["action"] == "new", "kg"].sum()),
+    }
     total_new_r01 = p_new["amount_kzt"].sum()
 
     p_dns = (
@@ -254,10 +341,10 @@ def build_presentation() -> Path:
 
     # 4 KPI Cards
     cards = [
-        ("ПРОГНОЗ (S1)", f"2.61× → {METRICS['oof_x_error']}", f"OOF log_mae {METRICS['oof_log_mae']}\nWAPE {METRICS['oof_wape']}  |  ±30%: {METRICS['oof_within30']}", C_TEAL),
+        ("ПРОГНОЗ (S1)", f"{METRICS['base_x_error']} → {METRICS['oof_x_error']}", f"OOF log_mae {METRICS['oof_log_mae']}\nWAPE {METRICS['oof_wape']}  |  ±30%: {METRICS['oof_within30']}", C_TEAL),
         ("КАТЕГОРИИ (S2)", f"{METRICS['s2_base_x_error']} → {METRICS['s2_k6_x_error']}", "До 6 категорий + KA на SKU\nПонятны менеджеру одной фразой", C_BLUE),
-        ("ПЛАН ТП (S3)", f"+{total_new_all / 1e6:.1f} млн ₸/мес", "450 новых постановок по EV\nс 85%-интервалом и риском неликвида", C_NAVY),
-        ("СЮДА НЕ ПРОДАВАТЬ", f"{METRICS['dns_fp_starter']} → {METRICS['dns_fp_ours']}", "В 3.2× меньше ложных отсечений\nна ретро-бэктесте 29.09.2026", C_RED),
+        ("ПЛАН ТП (S3)", f"+{total_new_all / 1e6:.1f} млн ₸/мес", f"{PLAN_STATS['n_new']} новых постановок по пользе S3\nс 85%-интервалом и риском неликвида", C_NAVY),
+        ("СЮДА НЕ ПРОДАВАТЬ", f"точность {METRICS['dns_prec_ours']}", f"бэктест 29.09.2026: не взяли партию за 2 мес\n(правило стартера — {METRICS['dns_prec_starter']})", C_RED),
     ]
     cw = 2.92
     gap = 0.24
@@ -278,16 +365,16 @@ def build_presentation() -> Path:
     _add_rect(s1, 0.55, 5.82, 12.23, 0.98, C_TEAL_BG, border=C_TEAL)
     _add_textbox(
         s1, 0.78, 5.95, 11.8, 0.72,
-        "Воспроизводимость и готовность к бою:  один запуск `python solve.py` (~36 сек на ноутбуке, SEED = 42, 0 расхождений при повторе) → `categories.csv`, `forecast.csv`, `plan.csv` с готовыми пояснениями `reason` для 30 ТП и 5 супервайзеров.",
+        "Воспроизводимость и готовность к бою:  один запуск `python solve.py` (~6–12 мин на ноутбуке, SEED = 42, повторный запуск побайтно совпадает) → `categories.csv`, `forecast.csv`, `plan.csv` с готовыми пояснениями `reason` для 30 ТП и 5 супервайзеров.",
         size=11.5, bold=False, color=C_NAVY,
     )
-    _add_footer(s1, "Тайминг презентации: 5 минут (7 слайдов) + 3 минуты Q&A  •  Цифры с [UPD 19:00] обновляются финальным прогоном")
+    _add_footer(s1, "Тайминг презентации: 5 минут (7 слайдов) + 3 минуты Q&A  •  Все цифры — честная проверка OOF и бэктест")
     _set_notes(s1, (
         "Тайминг: 0:25.\n"
         "Добрый день! Каждый месяц 30 ТП дистрибьютора решают, какой товар из 40 SKU поставить в 3 000 точек. "
         "Ошибиться можно двояко: не поставить туда, где товар бы пошёл, или завезти туда, где партия зависнет. "
-        "Мы построили воспроизводимый пайплайн: сократили ошибку прогноза с 2.61× до 1.66×, построили понятные категории, "
-        "оптимизировали план на +43.4 млн ₸/мес и снизили ложные отсечения в стоп-листе в 3.2 раза."
+        f"Мы построили воспроизводимый пайплайн: сократили ошибку прогноза с {METRICS['base_x_error']} до {METRICS['oof_x_error']}, построили понятные категории, "
+        f"собрали план на +{total_new_all / 1e6:.1f} млн ₸/мес новых продаж, а стоп-лист на истории попадает в {METRICS['dns_prec_ours']} случаев."
     ))
 
     # =========================================================================
@@ -437,13 +524,13 @@ def build_presentation() -> Path:
 
     _add_picture_fit(s5, REPORTS / "06_model_progression.png", 0.35, 1.12, 8.20, 5.75)
 
-    # Right column: architecture + [UPD 19:00] metrics box + interval calibration
+    # Right column: architecture + metrics box + interval calibration
     _add_rect(s5, 8.70, 1.15, 4.22, 2.85, C_BG_LIGHT, border=C_BORDER)
     _add_textbox(s5, 8.86, 1.25, 3.9, 0.32, "Что даёт каждый шаг (OOF):", size=11.5, bold=True, color=C_NAVY)
     _add_bullets(s5, 8.86, 1.60, 3.9, 2.30, [
-        ("Простое правило (1.88×): ", "медиана стоящих × поправка группы — даёт 65% всего выигрыша!"),
+        (f"Простое правило ({METRICS['rule_x_error']}): ", f"медиана стоящих × поправка группы — даёт {METRICS['gain_rule_share']} всего выигрыша!"),
         ("CatBoost 5 сидов + KA: ", f"снижает до {METRICS['oof_x_error']} (log_mae {METRICS['oof_log_mae']})."),
-        ("Корма / Новые / Сети: ", f"Корма {METRICS['pet_x_error']}, Новые {METRICS['new_outlet_x_error']}, Сети {METRICS['ka_x_error']}."),
+        ("Корма / Новые / Сети: ", f"Корма {METRICS['pet_x_error']} (бейзлайн {METRICS['pet_base_x_error']}), Новые {METRICS['new_outlet_x_error']}, Сети {METRICS['ka_x_error']}."),
     ], size=10.2, space_after=5)
 
     _add_rect(s5, 8.70, 4.18, 4.22, 2.72, C_TEAL_BG, border=C_TEAL, border_pt=1.3)
@@ -451,16 +538,16 @@ def build_presentation() -> Path:
     _add_bullets(s5, 8.86, 4.66, 3.9, 2.15, [
         ("Проблема сырых квантилей: ", "CatBoost давал слишком узкие коридоры (85% накрывал лишь 49%)."),
         ("После OOF-калибровки: ", f"покрытие 85% → {METRICS['cover85']}, 95% → {METRICS['cover95']}."),
-        ("Точный риск для S3: ", f"Brier P(2y < min_pack) = {METRICS['brier_pfail']} (конст. 0.247); E[y]/факт = 1.00."),
+        ("Точный риск для S3: ", f"Brier P(2y < min_pack) = {METRICS['brier_pfail']} (константа {METRICS['brier_const']}); E[y]/факт = 1.01."),
     ], size=10.0, space_after=5)
 
-    _add_footer(s5, "Усложнение до CatBoost оправдано: −0.122 log_mae (−10.8 п.п. WAPE) сверх простого правила + честные доверительные интервалы")
+    _add_footer(s5, f"Усложнение до CatBoost оправдано: −{METRICS['gain_cb_vs_rule']} log_mae сверх простого правила + честные доверительные интервалы")
     _set_notes(s5, (
         "Тайминг: 0:45.\n"
         "Мы честно сравнили простое правило со сложной моделью на 5-fold GroupKFold по точкам. "
-        "Обычная поправка на перекос по группе уже даёт 65% выигрыша: ошибка падает с 2.61× до 1.88×. "
-        "CatBoost на профиле точки, проникновении SKU и kNN-соседях снижает ошибку до 1.66× (в кормах с 2.22× до 1.91×). "
-        "Плюс мы откалибровали 23 квантиля по OOF: 85%-интервал реально накрывает 84.4% фактов — из этого напрямую считаем риск неликвида."
+        f"Обычная поправка на перекос по группе уже даёт {METRICS['gain_rule_share']} выигрыша: ошибка падает с {METRICS['base_x_error']} до {METRICS['rule_x_error']}. "
+        f"CatBoost на профиле точки, проникновении SKU и kNN-соседях снижает ошибку до {METRICS['oof_x_error']} (в кормах до {METRICS['pet_x_error']}). "
+        f"Плюс мы откалибровали 23 квантиля по OOF: 85%-интервал реально накрывает {METRICS['cover85']} фактов — из этого напрямую считаем риск неликвида."
     ))
 
     # =========================================================================
@@ -470,20 +557,20 @@ def build_presentation() -> Path:
     _add_header(
         s6,
         f"План для ТП ({r01['rep_id']} {r01['rep_name']}) и стоп-лист «Сюда не продавать»",
-        "EV-ранжирование по формуле S3 с 85%-интервалом в reason и сезонно-ритмическая защита от ложных отсечений",
+        f"Ранжирование по пользе S3 за месяц; симуляция на val: {METRICS['s3_new']} против {METRICS['s3_prior']} «по приору» и {METRICS['s3_random']} наугад",
         6, "0:50",
     )
 
     # Left top: R01 concrete top 5 placements table
     _add_textbox(
         s6, 0.45, 1.08, 6.85, 0.34,
-        f"Топ новых постановок {r01['rep_id']} {r01['rep_name']} (всего 15 = {total_new_r01 / 1e6:.2f} млн ₸/мес, риск 0%):",
+        f"Топ новых постановок {r01['rep_id']} {r01['rep_name']} (всего {len(p_new)} = {total_new_r01 / 1e6:.2f} млн ₸/мес):",
         size=11.0, bold=True, color=C_NAVY,
     )
     rep_rows = []
     for row in p_new.head(5).itertuples(index=False):
         # Extract concise interval from reason e.g. "94 шт/мес (39–247..."
-        short_reason = row.reason.split(", ~")[0].replace(" с вероятностью 85%", " (85%)")
+        short_reason = row.reason.split(", ожидаемо")[0].replace(" с вероятностью 85%", "")
         rep_rows.append([
             f"{row.outlet_id} ({row.type})",
             f"{row.sku_id} {row.name[:21]}",
@@ -501,24 +588,29 @@ def build_presentation() -> Path:
     # Left bottom: Concrete do_not_sell examples + supervisor summary
     _add_rect(s6, 0.45, 4.14, 6.85, 2.82, C_RED_BG, border=C_RED)
     _add_textbox(s6, 0.62, 4.22, 6.5, 0.30, "Конкретные стоп-сигналы «сюда не продавать» для R01:", size=10.8, bold=True, color=C_RED)
+    dead_ex = p_dns[p_dns["reason"].str.contains("пробная")].head(2)
+    white_ex = p_dns[p_dns["reason"].str.contains("заморозит")].head(1)
+    dead_txt = ", ".join(f"{r.outlet_id} × {r.sku_id} ({r.reason.split('отгрузка ')[-1].split(' назад')[0]})" for r in dead_ex.itertuples())
+    white_txt = "; ".join(f"{r.outlet_id} ({r.type}) × {r.sku_id} {r.name[:18]}: {r.reason}" for r in white_ex.itertuples())
     dns_bullets = [
-        ("Мёртвые пробы (n_ship = 1, > 65 дн): ", "O0027 × S12 (351 дн без повтора), O0087 × S13 (327 дн) — товар завис."),
-        ("Запрет на нецелевые форматы: ", "O0445 (киоск) × S39 премиум-корм — 1.1 шт/мес (0.7–1.8, 85%) при партии 24 шт → риск неликвида 100%!"),
-        ("Защита сезонного шоколада: ", "603 живых точки шоколада паузят летом и возвращаются в октябре — наше правило их НЕ отрезает."),
-        ("Сводка для 5 супервайзеров: ", f"450 постановок = +{total_new_all / 1e6:.1f} млн ₸/мес (22.8 т), 6 890 стоп-сигналов."),
+        (f"Мёртвые пробы (1 отгрузка, ≥ 90 дн; точность {METRICS['dns_prec_range']} на 4 срезах): ", f"{dead_txt} — товар завис."),
+        (f"Белые пятна с риском провала ≥ {METRICS['white_thr']} (на val точность {METRICS['white_prec']}): ", white_txt or "—"),
+        ("Защита сезонного шоколада: ", "живые точки шоколада паузят летом и возвращаются в октябре — правило по ритму их не отрезает."),
+        ("Сводка для 5 супервайзеров: ", f"{PLAN_STATS['n_new']} постановок = +{total_new_all / 1e6:.1f} млн ₸/мес ({PLAN_STATS['new_kg'] / 1000:.1f} т), {PLAN_STATS['n_dns']:,} стоп-сигналов.".replace(",", " ")),
     ]
     _add_bullets(s6, 0.62, 4.56, 6.5, 2.35, dns_bullets, size=9.6, space_after=4)
 
     # Right: do_not_sell backtest chart
     _add_picture_fit(s6, REPORTS / "05_do_not_sell_backtest.png", 7.45, 1.12, 5.55, 5.82)
 
-    _add_footer(s6, "EV = 2 · E[y] · price − P(2y < min_pack) · min_pack · price  •  Ложные отсечения do_not_sell снижены с 15.5% до 4.8%")
+    _add_footer(s6, f"Польза = price · E[y · 1(2y ≥ min_pack)] − P(2y < min_pack) · min_pack · price  •  Ложные отсечения: {METRICS['dns_fp_starter']} → {METRICS['dns_fp_ours']}")
     _set_notes(s6, (
         "Тайминг: 0:50.\n"
-        "Вот конкретный план для ТП R01 Айгерим: 15 новых постановок дают 1.63 млн ₸ в месяц при минимальном риске неликвида, "
-        "и в каждой строке ТП видит не одну цифру, а 85%-диапазон, например 94 шт/мес (39–247). "
-        "Справа — проверка правила «сюда не продавать» на истории (срез 29 сентября): наивные 10 недель ошибочно отрезали 15.5% живых точек, "
-        "в том числе 603 точки шоколада после летней паузы! Наше правило по ритму и сезону снизило ложные отсечения в 3.2 раза — до 4.8%."
+        f"Вот конкретный план для ТП {r01['rep_id']} {r01['rep_name']}: {len(p_new)} новых постановок на {total_new_r01 / 1e6:.2f} млн ₸ в месяц, "
+        "и в каждой строке ТП видит не одну цифру, а 85%-диапазон и риск не продать партию. "
+        f"Отбор — по честной пользе S3: на val топ-15 на ТП дают {METRICS['s3_new']} против {METRICS['s3_old']} у прежней формулы с удвоенной выручкой, "
+        f"{METRICS['s3_naive']} — по объёму прогноза и {METRICS['s3_prior']} — по «похожим точкам». "
+        f"Справа — проверка «сюда не продавать» на истории (срез 29 сентября): правило по ритму ошибается в {METRICS['dns_fp_ours']} случаев против {METRICS['dns_fp_starter']} у 10 недель."
     ))
 
     # =========================================================================
@@ -550,7 +642,7 @@ def build_presentation() -> Path:
     _add_textbox(s7, 0.62, 4.82, 6.4, 0.30, "Честный вывод — граница применимости данных 1С:", size=10.8, bold=True, color=C_AMBER)
     _add_bullets(s7, 0.62, 5.16, 6.4, 1.65, [
         ("В Кормах и детских соках: ", "аудитория двора (ЖК, школы, ветклиники) не видна из отгрузок снеков → для них нужны гео-данные (2ГИС/POI) или тестовый завоз малой партией."),
-        ("В Импульсе, Снеках, Напитках: ", "профиль точки и тип работают надёжно (ошибка 1.50×–1.67×)."),
+        ("В Импульсе, Снеках, Напитках: ", f"профиль точки и тип работают надёжно (ошибка {METRICS['imp_x_error']}–{METRICS['drk_x_error']})."),
     ], size=10.0, space_after=4)
 
     # Right: Monthly Playbook for metrix analyst
@@ -560,7 +652,7 @@ def build_presentation() -> Path:
         ("Шаг 1. Авточистка 1С: ", "удалить дубли и проверить amount / (units · price) ∈ [0.90, 1.05] — опечатки ×10 и нули чинить по сумме документа."),
         ("Шаг 2. Категории раз в квартал: ", "делить точки по обороту целевой группы (сети KA отдельно); новые точки пересматривать через 2 месяца работы."),
         ("Шаг 3. Поправка на перекос и сезон: ", "не переносить медиану стоящих 1-в-1; умножать на поправку группы (0.35–0.45; для Кормов 0.15–0.25) и индекс месяца."),
-        ("Шаг 4. Защита от заморозки: ", "отбирать новые постановки только при EV > 0 (с 85%-коридором для ТП); в стоп-лист — разовые пробы > 65 дн и сбои ритма, не трогая летний шоколад."),
+        ("Шаг 4. Защита от заморозки: ", f"ставить только при пользе > 0 (выручка за месяц минус риск × партия); в стоп-лист — разовые пробы ≥ 90 дн, сбои ритма и белые пятна с риском ≥ {METRICS['white_thr']}."),
     ], size=10.5, space_after=10)
 
     _add_footer(s7, "Спасибо за внимание! Готовы ответить на вопросы (3 минуты Q&A)")

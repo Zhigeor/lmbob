@@ -29,8 +29,8 @@ NEW_LIMIT_BY = "rep_id"
 MAX_NEW = MAX_NEW_PER_REP
 
 # Как считать E[y * 1(2y >= min_pack)]: mean_minus_fail | grid_scaled | grid | mean_x_success.
-# OOF (reports/s3_sim.json): mean_minus_fail — сумма 23 650 шт против факта 23 403 (+1%), S3 на топ-15 в пределах шума
-# с grid_scaled (+4.7% к факту); grid без масштаба завышает на 26%, mean*(1-p_fail) занижает на 15%.
+# OOF (reports/s3_sim.json, модель 0.4797): mean_minus_fail — сумма 23 734 шт против факта 23 403 (+1.4%); S3 на
+# топ-15/ТП в пределах шума с grid_scaled (+5.5% к факту) и mean*(1-p_fail) (занижает на 12%); grid без масштаба +33%.
 EV_METHOD = "mean_minus_fail"
 N_FINE = 200                     # точек по alpha для интеграла по квантильной функции
 
