@@ -266,3 +266,17 @@ def load_and_clean(data_dir, hist_end: str = HIST_END) -> tuple[dict[str, pd.Dat
     res = compute_pair_stats(clean_ship, tables["skus"], tables["outlets"], hist_end=hist_end)
     res.stats = clean_stats
     return tables, res
+
+
+def pair_stats(d) -> pd.DataFrame:
+    """КОНТРАКТ для solve.py / modeling / planning: pair_stats(d: src.data.Data) -> DataFrame.
+
+    Гарантированные колонки: outlet_id, sku_id, first, last, n_ship, units (= net_units), q
+    (+ всё из compute_pair_stats: med_gap_days, gap_ratio, q_janfeb, seas_janfeb, ...).
+    """
+    clean_ship, clean_stats = clean_shipments(d.ship, d.skus)
+    res = compute_pair_stats(clean_ship, d.skus, d.outlets)
+    st = res.pair_stats
+    st["units"] = st["net_units"]
+    st.attrs["cleaning_stats"] = clean_stats
+    return st

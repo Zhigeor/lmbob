@@ -1,7 +1,11 @@
-numpy>=2.0
-pandas>=2.2
-scipy>=1.14
-scikit-learn>=1.5
-catboost>=1.2
-matplotlib>=3.9
-python-pptx>=1.0
+# Python 3.12-3.13. Установка: python -m venv .venv, затем
+#   Windows: .venv/Scripts/pip install -r requirements.txt   Mac/Linux: .venv/bin/pip install -r requirements.txt
+# Версии закреплены: одинаковый ответ на обоих ПК и у жюри.
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+scikit-learn==1.9.1
+catboost==1.2.10
+matplotlib==3.11.2
+pyarrow==26.0.1
+python-pptx==1.0.2

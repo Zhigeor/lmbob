@@ -12,3 +12,7 @@ HIST_START = "2025-12-01"
 HIST_END = "2026-11-29"
 MAX_NEW_PER_REP = 15
 SEED = 42
+
+ARTIFACTS = REPO_ROOT / "artifacts"   # промежуточные файлы, не коммитим
+N_THREADS = 4                         # фиксировано: одинаковый ответ на любом ПК
+N_CATEGORIES = 6                      # до 6 на товар + KA

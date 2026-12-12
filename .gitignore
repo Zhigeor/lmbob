@@ -8,3 +8,8 @@ __pycache__/
 
 # OS files
 .DS_Store
+
+# Project venv and generated files
+.venv/
+artifacts/
+submission/*.csv
