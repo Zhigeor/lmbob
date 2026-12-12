@@ -167,21 +167,47 @@ class Model:
     def __init__(self, ctx: Context, cb: SeedBag, rule: SimpleRule, ka: KAAdjust, qm: CatBoostRegressor):
         self.ctx, self.cb, self.rule, self.ka, self.qm = ctx, cb, rule, ka, qm
         self.cal = load_calibration()
+        self._cache: pd.DataFrame | None = None
+
+    def _all(self) -> pd.DataFrame:
+        """Кэш: точечный log-прогноз и сырые квантили для всех 3000 x 40 пар — считаются один раз.
+
+        Планирование и категории зовут predict* много раз на 120k пар; без кэша — минуты.
+        """
+        if self._cache is None:
+            pairs = pd.MultiIndex.from_product([self.ctx.outlet.index, self.ctx.sku.index],
+                                               names=["outlet_id", "sku_id"]).to_frame(index=False)
+            f = build_features(self.ctx, pairs)
+            point = self.ka.apply(f, _pred_cb(self.cb, f))
+            qraw = _pred_q(self.qm, f)
+            c = pd.DataFrame(qraw, columns=[f"q{i}" for i in range(qraw.shape[1])])
+            c.insert(0, "point", point)
+            c["group"], c["min_pack"] = f["group"].to_numpy(), f["min_pack"].to_numpy()
+            c.index = pd.MultiIndex.from_frame(pairs)
+            self._cache = c
+        return self._cache
+
+    def _lookup(self, pairs: pd.DataFrame) -> pd.DataFrame:
+        idx = pd.MultiIndex.from_frame(pairs[["outlet_id", "sku_id"]])
+        r = self._all().reindex(idx)
+        if r["point"].isna().any():
+            raise KeyError("пары вне справочников outlets x skus")
+        return r.reset_index(drop=True)
 
     def features(self, pairs: pd.DataFrame) -> pd.DataFrame:
         return build_features(self.ctx, pairs)
 
     def predict_log(self, pairs: pd.DataFrame) -> np.ndarray:
-        f = self.features(pairs)
-        return self.ka.apply(f, _pred_cb(self.cb, f))
+        return self._lookup(pairs)["point"].to_numpy(float)
 
     def predict(self, pairs: pd.DataFrame) -> np.ndarray:
         return np.clip(np.expm1(self.predict_log(pairs)), 0, None)
 
     def _qlog(self, pairs: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
-        f = self.features(pairs)
-        point = self.ka.apply(f, _pred_cb(self.cb, f))
-        return f, calibrate_qlog(point, _pred_q(self.qm, f), self.cal), point
+        r = self._lookup(pairs)
+        point = r["point"].to_numpy(float)
+        qraw = r[[f"q{i}" for i in range(len(ALPHAS))]].to_numpy(float)
+        return r, calibrate_qlog(point, qraw, self.cal), point
 
     def predict_quantiles(self, pairs: pd.DataFrame) -> pd.DataFrame:
         """Квантили шт/мес; колонки = уровни ALPHAS (float: 0.025 … 0.975). Медиана = predict()."""
@@ -190,9 +216,9 @@ class Model:
 
     def predict_mean(self, pairs: pd.DataFrame) -> np.ndarray:
         """Ожидаемое E[y] шт/мес (для денег: EV, суммы по ТП). predict() — медиана, она ниже (~в 1.4 раза)."""
-        f = self.features(pairs)
-        point = self.ka.apply(f, _pred_cb(self.cb, f))
-        m = calibrate_mean(point, f["group"].to_numpy(), self.cal)
+        r = self._lookup(pairs)
+        point = r["point"].to_numpy(float)
+        m = calibrate_mean(point, r["group"].to_numpy(), self.cal)
         return m if m is not None else np.clip(np.expm1(point), 0, None)
 
     def predict_risk(self, pairs: pd.DataFrame) -> pd.DataFrame:
