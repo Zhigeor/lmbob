@@ -4,10 +4,10 @@
 Команда сдаёт 4 файла + воспроизводимый код + pptx до 13.12 11:00, работая параллельно на двух ПК без конфликтов в git.
 
 ## Next Step
-Если прервано: на ветке ml перезапустить `.venv/Scripts/python -X utf8 experiments/run_cv.py` (5 сидов + квантили, ~25 мин; пересоздаёт src/calibration.json). Затем проверить cover85/95, слить ml → main, 2× solve.py (diff=0), push, отдать ПК-2 цифры (OOF 1 seed 0.4996).
+Отправить Desktop/metrix_solution.zip (или ссылку на репозиторий) организаторам до 13.12 11:00; репетиция спича.
 
 ## Current Phase
-Phase 3
+Phase 5
 
 ## Phases
 
@@ -25,17 +25,17 @@ Phase 3
 
 ### Phase 3: Реализация (13:30–00:30)
 - [x] Фазы 0–2 кейса (окружение, EDA, cleaning) — ПК-2
-- [ ] ПК-1: модель прогноза, сабмит #1 (~17:00), #2 (~21:30)
-- [ ] ПК-2: categories + planning + backtest do_not_sell, анализ «где ломается»
-- **Status:** in_progress
+- [x] ПК-1: модель прогноза (OOF 0.4797), сабмит #2
+- [x] ПК-2: categories + planning + backtest do_not_sell, анализ «где ломается»
+- **Status:** complete
 
 ### Phase 4: Проверка и воспроизводимость (07:30–09:00)
-- [ ] validate.py, 2 прогона solve.py с diff = 0, сабмит #3
-- **Status:** pending
+- [x] validate.py, 2 прогона solve.py с diff = 0; чистая копия metrix_solution дала тот же ответ
+- **Status:** complete
 
 ### Phase 5: Сдача (09:00–11:00)
 - [ ] method.md, pptx, репетиция, отправка до 11:00
-- **Status:** pending
+- **Status:** in_progress
 
 ## Decisions Made
 | Decision | Rationale |
