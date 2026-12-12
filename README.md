@@ -1,56 +1,57 @@
-# XCELERATE — кейс metrix: прогноз новых постановок, категории точек, план для ТП
+# XCELERATE, кейс metrix
 
-Один запуск даёт три файла ответа: `submission/categories.csv`, `submission/forecast.csv`, `submission/plan.csv`.
-Методика — `submission/method.md`, презентация — `presentation/xcelerate_metrix.pptx`.
+Решение отвечает на три вопроса: сколько продаст товар в точке, где его ещё нет; на какие категории делить точки; что каждому ТП ставить, а что убирать.
 
-## Требования
+`python solve.py` создаёт три файла в `submission/`: `forecast.csv`, `categories.csv` и `plan.csv`. Как устроено решение, описано в `submission/method.md`. Презентация лежит в `presentation/xcelerate_metrix.pptx`, код к ней — в `presentation/xcelerate_metrix_code.pptx`.
 
-- **Python 3.13** (проверено на 3.13.7, Windows 11 и macOS).
-- Библиотеки с закреплёнными версиями — `requirements.txt` (numpy, pandas, scipy, scikit-learn, catboost, matplotlib, pyarrow, python-pptx).
-- ~2 ГБ RAM, 4 ядра; полный прогон 5–12 минут в зависимости от ноутбука (лимит 30 минут).
+## Запуск
 
-## Запуск с пустой папки
+Нужен Python 3.13. Проверяли на Windows 11 и macOS.
 
 ```bash
 git clone https://github.com/Zhigeor/lmbob.git
 cd lmbob
 python3.13 -m venv .venv
-# Windows:      .venv\Scripts\activate
-# macOS/Linux:  source .venv/bin/activate
+source .venv/bin/activate        # на Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python solve.py
 ```
 
-Данные по умолчанию берутся из `xcelerate-metrix-case/xcelerate-metrix-case/data/`
-(путь задан в одном месте — `src/config.py`, константа `DATA`). Другая папка с данными:
+На обычном ноутбуке прогон занимает 5–15 минут. В конце `solve.py` проверяет формат ответа и пишет, если что-то не так.
+
+Данные берутся из `xcelerate-metrix-case/xcelerate-metrix-case/data/`. Чтобы взять их из другой папки:
 
 ```bash
-python solve.py --data ПУТЬ_К_DATA --out ПАПКА_ДЛЯ_ОТВЕТА
+python solve.py --data путь/к/data --out папка/для/ответа
 ```
 
-## Воспроизводимость
+## Повторяемость
 
-- Все случайности зафиксированы: `SEED = 42`, `N_THREADS = 4` (`src/config.py`); CatBoost с фиксированным `random_seed` и `thread_count`.
-- Два прогона подряд дают побайтно одинаковые файлы.
-- `solve.py` в конце сам проверяет формат ответа (`src/validate.py`): 120 000 строк категорий, ≤ 6 категорий + KA на товар, 4 000 строк прогноза без пропусков, ≤ 15 `new` на ТП, `new` только на своих точках, без истории и без `val_pairs`.
+Сиды и число потоков зафиксированы в `src/config.py`, версии библиотек — в `requirements.txt`. Мы запускали решение дважды, и оба раза файлы совпали байт в байт.
 
-## Честная проверка качества (не нужна для ответа)
+## Как проверяли качество
+
+Эти скрипты для ответа не нужны:
 
 ```bash
-python experiments/run_cv.py      # 5-fold GroupKFold по точкам на val_pairs, 5 сидов, интервалы; ~10–25 мин
-python experiments/cv_quick.py T  # быстрая проверка, 1 сид, ~3 мин
+python experiments/run_cv.py       # полная проверка: 5 фолдов по точкам, 10–25 мин
+python experiments/cv_quick.py T   # быстрая, около 3 мин
 ```
 
-## Структура
+Средняя ошибка на честной проверке — 1.62 раза. Для сравнения, у стартового решения 2.61 раза.
 
-| Файл | Что делает |
+## Где что лежит
+
+| Файл | Что внутри |
 |---|---|
-| `solve.py` | полный ответ одной командой |
-| `src/cleaning.py` | очистка отгрузок (дубли, лишняя цифра, восстановление units по сумме) |
-| `src/features.py` | признаки любой пары «точка × товар» по истории |
-| `src/stage1.py` | модель на истории (стоящие пары) → признак для финальной модели |
-| `src/collab.py` | разложение матрицы «точка × товар» и похожесть товаров |
-| `src/modeling.py` | CatBoost на val_pairs (5 сидов), правило для сетей, интервалы и риск провала |
-| `src/categories.py` | категории точек по каждому товару |
-| `src/planning.py` | план для ТП: current / new / do_not_sell с пояснением |
-| `src/validate.py` | автопроверка формата ответа |
+| `solve.py` | весь ответ одной командой |
+| `src/cleaning.py` | чистка отгрузок: дубли, лишняя цифра в units, обнулённые и обрезанные units |
+| `src/features.py` | признаки пары «точка × товар» по истории |
+| `src/stage1.py` | модель на парах, которые уже продаются; её прогноз идёт в признаки |
+| `src/collab.py` | разложение матрицы «точка × товар» и похожие товары |
+| `src/modeling.py` | итоговая модель CatBoost, интервалы и риск, что партия не продастся |
+| `src/categories.py` | категории точек для каждого товара |
+| `src/planning.py` | план для ТП: что оставить, что поставить, куда не возить |
+| `src/validate.py` | проверка формата ответа |
+
+Если вы читаете копию из архива, весь код одним файлом лежит в `ALL_CODE.md`.
