@@ -4,40 +4,38 @@
   {
    "variant": "model_all (было)",
    "proxy_pot_q_janfeb": {
-    "log_mae": 0.4888,
-    "x_error": 1.63
+    "log_mae": 0.4907,
+    "x_error": 1.633
    },
    "proxy_pot_q": {
-    "log_mae": 0.4904,
-    "x_error": 1.633
+    "log_mae": 0.4916,
+    "x_error": 1.635
    },
    "max_values_per_sku": 7
   },
   {
    "variant": "history_q_janfeb",
    "proxy_pot_q_janfeb": {
-    "log_mae": 0.4891,
-    "x_error": 1.631
+    "log_mae": 0.491,
+    "x_error": 1.634
    },
    "proxy_pot_q": {
-    "log_mae": 0.4918,
-    "x_error": 1.635
+    "log_mae": 0.4945,
+    "x_error": 1.64
    },
    "max_values_per_sku": 7
   },
   {
    "variant": "history_q",
    "proxy_pot_q_janfeb": {
-    "log_mae": 0.4923,
-    "x_error": 1.636
+    "log_mae": 0.4964,
+    "x_error": 1.643
    },
    "proxy_pot_q": {
-    "log_mae": 0.489,
-    "x_error": 1.631
+    "log_mae": 0.4934,
+    "x_error": 1.638
    },
    "max_values_per_sku": 7
   }
- ],
- "decision": "оставлено model_all: разбиение стоящих пар по истории не улучшает прокси S2 (0.4891 vs 0.4888 при потенциале = q_janfeb; 0.4918 vs 0.4904 при q) — отрицательный результат",
- "caveat": "pred_all — прогноз модели текущего кода worktree (до коллаборативных признаков), z val-пар — OOF новой модели 0.4797"
+ ]
 }

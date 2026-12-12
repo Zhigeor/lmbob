@@ -8,7 +8,7 @@ S2 организаторов: пара test_pairs прогнозируется 
 Категории val-пар строятся по честному OOF-прогнозу (не по модели, обученной на них же).
 
 Запуск: python eda/s2_proxy.py --oof ПУТЬ/oof_val.csv --pred artifacts/pred_all.csv
-  pred_all.csv: outlet_id, sku_id, pred = model.predict для всех 120 000 пар (кэш, чтобы не обучать модель).
+  pred_all.csv: outlet_id, sku_id, pred = model.predict для всех 120 000 пар. Если файла нет, скрипт обучит модель и создаст его.
 """
 from __future__ import annotations
 
@@ -63,6 +63,12 @@ def main() -> None:
     stats = cleaning.pair_stats(d)
     pairs = all_pairs(d)
     idx = pd.MultiIndex.from_frame(pairs)
+    if not args.pred.exists():
+        # Кэша нет: обучаем итоговую модель один раз и сохраняем прогноз по всем парам
+        from src import modeling
+        model = modeling.fit(d, stats)
+        args.pred.parent.mkdir(parents=True, exist_ok=True)
+        pairs.assign(pred=model.predict(pairs)).to_csv(args.pred, index=False)
     pred = pd.read_csv(args.pred).set_index(["outlet_id", "sku_id"])["pred"].reindex(idx)
     oof = pd.read_csv(args.oof).set_index(["outlet_id", "sku_id"])
     val_y = d.val_pairs.set_index(["outlet_id", "sku_id"])["units_per_month"]

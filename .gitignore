@@ -1,19 +1,33 @@
-# Isolated local environment (delete with: rm -rf .local_env)
-.local_env/
-
-# Python caches
+# Python
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
-
-# OS files
-.DS_Store
-
-# Project venv and generated files
 .venv/
+.local_env/
+
+# Промежуточные файлы проверок (experiments/run_cv.py и др.)
 artifacts/
-submission/*.csv
+
+# Системное
+.DS_Store
+~$*
 .claude/
 
-# Office lock files
-~$*
+# Рабочие файлы команды, в репозиторий не входят
+.planning/
+PLAN.md
+PROGRESS.md
+README.txt
+submissions_history/
+presentation/qa_prep.md
+scripts/
+eda/artifacts/
+eda/build_deck.py
+eda/slide4_refresh.py
+reports/slide4.json
+experiments/collab_sweep.py
+experiments/collab_sweep2.py
+experiments/feature_select.py
+experiments/presence_mf.py
+*.txt
+!requirements.txt
