@@ -27,7 +27,20 @@ from .data import Data
 from .features import CAT_COLS, Context, build_context, build_features
 
 N_FOLDS = 5
-DROP = ["outlet_id"]
+# Отбор признаков (experiments/feature_select.py, OOF 1 сид, база 0.5122): эти группы не помогали или мешали.
+#   «любовь к группе» -0.0033, доли групп -0.0020, приоры по местности -0.0015, дубли логарифмов -0.0014,
+#   постановки внутри истории -0.0004. Оставлены: kNN (+0.0047 если убрать), приоры района (+0.0095), ритм/возраст/кассы (+0.0125).
+_RAW_DUPS = {"tot_q", "tot_kzt", "own_group_q", "pr_type_median", "pr_district_median", "pr_locality_median",
+             "pr_type_loc_median", "pr_sku_median", "knn_q", "area_m2", "pl_type_median", "pl_sku_median"}
+_AFFINITY = {"district_group_share", "type_group_share", "group_over_index", "district_over_index"}
+
+
+def _dropped(c: str) -> bool:
+    return (c == "outlet_id" or c in _RAW_DUPS or c in _AFFINITY or c.startswith("share::") or c.startswith("pl_")
+            or "pr_locality" in c or "pr_type_loc" in c)
+
+
+DROP = ["outlet_id"]   # плюс всё, что отбирает _dropped (см. _xy)
 CB_PARAMS = dict(loss_function="MAE", iterations=1500, learning_rate=0.03, depth=6,
                  l2_leaf_reg=5, random_seed=SEED, thread_count=N_THREADS, verbose=0,
                  allow_writing_files=False)
@@ -79,7 +92,7 @@ class KAAdjust:
 
 # ---------- CatBoost ----------
 def _xy(f: pd.DataFrame) -> pd.DataFrame:
-    return f.drop(columns=DROP)
+    return f.drop(columns=[c for c in f.columns if c in DROP or _dropped(c)])
 
 
 class SeedBag:
