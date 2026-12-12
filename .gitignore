@@ -1,0 +1,10 @@
+# Isolated local environment (delete with: rm -rf .local_env)
+.local_env/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# OS files
+.DS_Store
